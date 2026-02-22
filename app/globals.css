@@ -1,1 +1,64 @@
 @import "tailwindcss";
+
+:root {
+  --dashboard-bg: #e9eef6;
+  --dashboard-bg-soft: #f4f7fb;
+  --sidebar-bg: #0a0c10;
+  --sidebar-muted: #9ca3af;
+  --ink: #111827;
+  --muted: #6b7280;
+  --surface: #f9fbff;
+  --surface-soft: #f1f5fb;
+  --line: #d7e0ee;
+  --success: #81c784;
+  --accent: #2563eb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-body), "Segoe UI", sans-serif;
+  background: linear-gradient(180deg, var(--dashboard-bg-soft) 0%, var(--dashboard-bg) 100%);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-heading), var(--font-body), sans-serif;
+}
+
+a {
+  color: inherit;
+}
+
+.dashboard-shell {
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 4% 10%, rgba(15, 23, 42, 0.07), transparent 34%),
+    radial-gradient(circle at 95% 4%, rgba(14, 116, 144, 0.1), transparent 24%),
+    linear-gradient(180deg, var(--dashboard-bg-soft) 0%, var(--dashboard-bg) 100%);
+}
+
+.surface-card {
+  border: 1px solid color-mix(in srgb, var(--line) 92%, white);
+  border-radius: 16px;
+  background: linear-gradient(180deg, #fbfdff 0%, #f2f6fd 100%);
+  box-shadow:
+    0 1px 0 rgba(15, 23, 42, 0.04),
+    0 8px 20px rgba(15, 23, 42, 0.07);
+}
+
+.status-strip {
+  border: 1px solid #f3d7a4;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fef4df 0%, #feefd2 100%);
+}

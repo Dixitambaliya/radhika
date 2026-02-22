@@ -1,0 +1,55 @@
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
+import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { imagekit } from "@/lib/imagekit";
+import { PRODUCT_IMAGES_TABLE, ensureProductSchema } from "@/lib/products";
+
+type ProductImageContext = {
+  params: Promise<{ imageId: string }>;
+};
+
+async function parseImageId(context: ProductImageContext): Promise<number | null> {
+  const { imageId } = await context.params;
+  const parsed = Number.parseInt(imageId, 10);
+  if (Number.isNaN(parsed) || parsed <= 0) {
+    return null;
+  }
+  return parsed;
+}
+
+export async function DELETE(_request: Request, context: ProductImageContext) {
+  try {
+    await ensureProductSchema();
+    const imageId = await parseImageId(context);
+
+    if (!imageId) {
+      return NextResponse.json({ error: "Invalid image id" }, { status: 400 });
+    }
+
+    const [rows] = await db.query<Array<RowDataPacket & { fileId: string }>>(
+      `SELECT imagekit_file_id AS fileId
+       FROM ${PRODUCT_IMAGES_TABLE}
+       WHERE id = ?`,
+      [imageId],
+    );
+
+    if (!rows.length) {
+      return NextResponse.json({ error: "Image not found" }, { status: 404 });
+    }
+
+    try {
+      await imagekit.deleteFile(rows[0].fileId);
+    } catch (imageError) {
+      console.error("ImageKit delete failed", imageError);
+    }
+
+    await db.query<ResultSetHeader>(`DELETE FROM ${PRODUCT_IMAGES_TABLE} WHERE id = ?`, [
+      imageId,
+    ]);
+
+    return NextResponse.json({ message: "Image deleted" });
+  } catch (error) {
+    console.error(error);
+    return NextResponse.json({ error: "Failed to delete image" }, { status: 500 });
+  }
+}

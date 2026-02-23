@@ -9,9 +9,8 @@ export default function Providers({
 }) {
     return (
         <HeroUIProvider>
-            <ToastProvider placement="top-right">
-                {children}
-            </ToastProvider>
+            {children}
+            <ToastProvider placement="top-right" />
         </HeroUIProvider>
     );
 }

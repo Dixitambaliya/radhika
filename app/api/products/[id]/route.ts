@@ -1,7 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { imagekit } from "@/lib/imagekit";
+import { getImagekitClient } from "@/lib/imagekit";
 import {
   PRODUCT_IMAGES_TABLE,
   PRODUCT_SELECT_SQL,
@@ -189,7 +189,18 @@ export async function DELETE(_request: Request, context: ProductRouteContext) {
       [productId],
     );
 
+    let imagekit = null;
+    try {
+      imagekit = getImagekitClient();
+    } catch (configError) {
+      console.error("ImageKit not configured, skipping remote image deletion.", configError);
+    }
+
     for (const row of imageRows) {
+      if (!imagekit) {
+        break;
+      }
+
       try {
         await imagekit.deleteFile(row.fileId);
       } catch (imageError) {

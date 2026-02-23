@@ -1,7 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { imagekit } from "@/lib/imagekit";
+import { getImagekitClient } from "@/lib/imagekit";
 import { PRODUCT_IMAGES_TABLE, ensureProductSchema } from "@/lib/products";
 
 type ProductImageContext = {
@@ -37,10 +37,19 @@ export async function DELETE(_request: Request, context: ProductImageContext) {
       return NextResponse.json({ error: "Image not found" }, { status: 404 });
     }
 
+    let imagekit = null;
     try {
-      await imagekit.deleteFile(rows[0].fileId);
-    } catch (imageError) {
-      console.error("ImageKit delete failed", imageError);
+      imagekit = getImagekitClient();
+    } catch (configError) {
+      console.error("ImageKit not configured, skipping remote image deletion.", configError);
+    }
+
+    if (imagekit) {
+      try {
+        await imagekit.deleteFile(rows[0].fileId);
+      } catch (imageError) {
+        console.error("ImageKit delete failed", imageError);
+      }
     }
 
     await db.query<ResultSetHeader>(`DELETE FROM ${PRODUCT_IMAGES_TABLE} WHERE id = ?`, [

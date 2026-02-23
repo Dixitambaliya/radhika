@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { imagekit } from "@/lib/imagekit";
+import { getImagekitClient } from "@/lib/imagekit";
 
 /* ─────────────────────────────
    IMAGEKIT AUTH SIGNATURE
@@ -7,6 +7,7 @@ import { imagekit } from "@/lib/imagekit";
 ───────────────────────────── */
 export async function GET() {
   try {
+    const imagekit = getImagekitClient();
     const authParams = imagekit.getAuthenticationParameters();
     return NextResponse.json(authParams);
   } catch (err) {

@@ -13,10 +13,10 @@ import {
 type ProductRow = RowDataPacket & {
   id: number;
   modelNo: string;
-  name: string;
+  quantity: string;
   description: string | null;
   color: string;
-  type: string;
+  caliber: string;
   inStock: 0 | 1;
   createdAt: string;
   updatedAt: string;
@@ -58,20 +58,22 @@ function normalizeProducts(rows: ProductRow[], imageRows: ProductImageRow[]): Pr
     imagesByProduct.set(imageRow.productId, current);
   }
 
-  return rows.map((row) => ({
-    ...row,
-    inStock: row.inStock === 1,
-    images: imagesByProduct.get(row.id) ?? [],
-  }));
+  return rows.map((row) => {
+    const images = imagesByProduct.get(row.id) ?? [];
+    return {
+      ...row,
+      inStock: row.inStock === 1,
+      images,
+    };
+  });
 }
 
 export async function GET(request: Request) {
   try {
-    await ensureProductSchema();
 
     const { searchParams } = new URL(request.url);
     const q = searchParams.get("q")?.trim() ?? "";
-    const type = searchParams.get("type")?.trim() ?? "";
+    const caliber = searchParams.get("caliber")?.trim() ?? searchParams.get("type")?.trim() ?? "";
     const inStock = searchParams.get("inStock")?.trim() ?? "all";
 
     let sql = `${PRODUCT_SELECT_SQL} WHERE 1 = 1`;
@@ -79,13 +81,13 @@ export async function GET(request: Request) {
 
     if (q) {
       const token = `%${q}%`;
-      sql += " AND (name LIKE ? OR model_no LIKE ?)";
+      sql += " AND (quantity LIKE ? OR model_no LIKE ?)";
       params.push(token, token);
     }
 
-    if (type) {
-      sql += " AND product_type = ?";
-      params.push(type);
+    if (caliber) {
+      sql += " AND caliber = ?";
+      params.push(caliber);
     }
 
     if (inStock === "true") {
@@ -127,7 +129,6 @@ export async function POST(request: Request) {
   const connection = await db.getConnection();
 
   try {
-    await ensureProductSchema();
 
     const body = await request.json();
     const parsed = parseProductInput(body);
@@ -143,18 +144,18 @@ export async function POST(request: Request) {
     const [insertResult] = await connection.query<ResultSetHeader>(
       `INSERT INTO ${PRODUCTS_TABLE} (
         model_no,
-        name,
+        quantity,
         description,
         color,
-        product_type,
+        caliber,
         in_stock
       ) VALUES (?, ?, ?, ?, ?, ?)`,
       [
         payload.modelNo,
-        payload.name,
+        payload.quantity,
         toNullableText(payload.description),
         payload.color,
-        payload.type,
+        payload.caliber,
         payload.inStock ? 1 : 0,
       ],
     );

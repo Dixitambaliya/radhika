@@ -14,10 +14,10 @@ export interface UploadedImage {
 export interface Product {
   id: number;
   modelNo: string;
-  name: string;
+  quantity: string;
   description: string | null;
   color: string;
-  type: string;
+  caliber: string;
   inStock: boolean;
   createdAt: string;
   updatedAt: string;
@@ -26,18 +26,23 @@ export interface Product {
 
 export interface ProductPayload {
   modelNo: string;
-  name: string;
+  quantity: string;
   description: string;
   color: string;
-  type: string;
+  caliber: string;
   inStock: boolean;
   images: UploadedImage[];
 }
 
 export interface ProductFilters {
   q?: string;
-  type?: string;
+  caliber?: string;
   inStock?: InStockFilter;
+}
+
+export interface ModelCreateResponse {
+  modelNo: string;
+  created: boolean;
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -67,8 +72,8 @@ export async function getProducts(filters: ProductFilters): Promise<Product[]> {
     params.set("q", filters.q.trim());
   }
 
-  if (filters.type?.trim()) {
-    params.set("type", filters.type.trim());
+  if (filters.caliber?.trim()) {
+    params.set("caliber", filters.caliber.trim());
   }
 
   if (filters.inStock && filters.inStock !== "all") {
@@ -77,6 +82,17 @@ export async function getProducts(filters: ProductFilters): Promise<Product[]> {
 
   const query = params.toString();
   return requestJson<Product[]>(`/api/products${query ? `?${query}` : ""}`);
+}
+
+export async function getModelNumbers(): Promise<string[]> {
+  return requestJson<string[]>("/api/products/models");
+}
+
+export async function createModelNumber(modelNo: string): Promise<ModelCreateResponse> {
+  return requestJson<ModelCreateResponse>("/api/products/models", {
+    method: "POST",
+    body: JSON.stringify({ modelNo }),
+  });
 }
 
 export async function getProductById(id: number): Promise<Product> {

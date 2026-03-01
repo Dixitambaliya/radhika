@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "react-toastify/dist/ReactToastify.css";
 
 :root {
   --dashboard-bg: #e9eef6;
@@ -61,4 +62,18 @@ a {
   border: 1px solid #f3d7a4;
   border-radius: 12px;
   background: linear-gradient(180deg, #fef4df 0%, #feefd2 100%);
+}
+
+.Toastify__toast-container {
+  z-index: 9999;
+}
+
+.Toastify__toast-body {
+  white-space: pre-line;
+  font-size: 0.875rem;
+  color: #1f2937;
+}
+
+.Toastify__progress-bar {
+  background: #0ea5e9;
 }

@@ -3,9 +3,9 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import {
   PRODUCT_IMAGES_TABLE,
+  PRODUCT_MODELS_TABLE,
   PRODUCT_SELECT_SQL,
   PRODUCTS_TABLE,
-  ensureProductSchema,
   parseProductInput,
   toNullableText,
 } from "@/lib/products";
@@ -138,8 +138,14 @@ export async function POST(request: Request) {
     }
 
     const payload = parsed.data;
+    const modelNo = payload.modelNo.trim();
 
     await connection.beginTransaction();
+
+    await connection.query(
+      `INSERT IGNORE INTO ${PRODUCT_MODELS_TABLE} (model_no) VALUES (?)`,
+      [modelNo],
+    );
 
     const [insertResult] = await connection.query<ResultSetHeader>(
       `INSERT INTO ${PRODUCTS_TABLE} (
@@ -151,7 +157,7 @@ export async function POST(request: Request) {
         in_stock
       ) VALUES (?, ?, ?, ?, ?, ?)`,
       [
-        payload.modelNo,
+        modelNo,
         payload.quantity,
         toNullableText(payload.description),
         payload.color,

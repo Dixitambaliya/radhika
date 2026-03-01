@@ -108,55 +108,6 @@ export default function AppNavbar() {
                 );
               })}
             </div>
-
-            <Divider className="bg-white/10" />
-
-            <div className="space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-200/55">
-                Team
-              </p>
-              <div className="flex items-center justify-between rounded-xl border border-sky-400/25 bg-white/5 px-3 py-2">
-                <span className="text-sm text-slate-200">Designers</span>
-                <Chip
-                  size="sm"
-                  variant="flat"
-                  classNames={{ base: "border border-white/15 bg-sky-500/20 text-sky-100" }}
-                >
-                  4
-                </Chip>
-              </div>
-              <div className="flex items-center justify-between rounded-xl border border-sky-400/25 bg-white/5 px-3 py-2">
-                <span className="text-sm text-slate-200">Backend</span>
-                <Chip
-                  size="sm"
-                  variant="flat"
-                  classNames={{ base: "border border-white/15 bg-sky-500/20 text-sky-100" }}
-                >
-                  3
-                </Chip>
-              </div>
-              <div className="flex items-center justify-between rounded-xl border border-sky-400/25 bg-white/5 px-3 py-2">
-                <span className="text-sm text-slate-200">Frontend</span>
-                <Chip
-                  size="sm"
-                  variant="flat"
-                  classNames={{ base: "border border-white/15 bg-sky-500/20 text-sky-100" }}
-                >
-                  5
-                </Chip>
-              </div>
-            </div>
-
-            <div className="mt-auto rounded-xl border border-sky-300/25 bg-gradient-to-br from-sky-500/20 to-cyan-500/20 p-3">
-              <p className="text-xs text-slate-300">Invite your team and start collaborating.</p>
-              <Button
-                size="sm"
-                color="primary"
-                className="mt-3 w-full bg-gradient-to-r from-cyan-400 to-sky-400 font-semibold text-slate-950"
-              >
-                Invite Team
-              </Button>
-            </div>
           </CardBody>
         </Card>
       </aside>

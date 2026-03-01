@@ -1,7 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { PRODUCT_IMAGES_TABLE, PRODUCTS_TABLE, ensureProductSchema } from "@/lib/products";
+import { PRODUCT_IMAGES_TABLE, PRODUCTS_TABLE } from "@/lib/products";
 
 type ProductImagesContext = {
   params: Promise<{ id: string }>;
@@ -24,7 +24,6 @@ async function parseProductId(context: ProductImagesContext): Promise<number | n
 
 export async function GET(_request: Request, context: ProductImagesContext) {
   try {
-    await ensureProductSchema();
     const productId = await parseProductId(context);
 
     if (!productId) {
@@ -51,7 +50,6 @@ export async function GET(_request: Request, context: ProductImagesContext) {
 
 export async function POST(request: Request, context: ProductImagesContext) {
   try {
-    await ensureProductSchema();
     const productId = await parseProductId(context);
 
     if (!productId) {

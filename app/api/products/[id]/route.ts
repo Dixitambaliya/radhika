@@ -4,9 +4,9 @@ import { db } from "@/lib/db";
 import { getImagekitClient } from "@/lib/imagekit";
 import {
   PRODUCT_IMAGES_TABLE,
+  PRODUCT_MODELS_TABLE,
   PRODUCT_SELECT_SQL,
   PRODUCTS_TABLE,
-  ensureProductSchema,
   parseProductInput,
   toNullableText,
 } from "@/lib/products";
@@ -18,10 +18,10 @@ type ProductRouteContext = {
 type ProductRow = RowDataPacket & {
   id: number;
   modelNo: string;
-  name: string;
+  quantity: string;
   description: string | null;
   color: string;
-  type: string;
+  caliber: string;
   inStock: 0 | 1;
   createdAt: string;
   updatedAt: string;
@@ -49,29 +49,30 @@ function normalizeProduct(
 ): {
   id: number;
   modelNo: string;
-  name: string;
+  quantity: string;
   description: string | null;
   color: string;
-  type: string;
+  caliber: string;
   inStock: boolean;
   createdAt: string;
   updatedAt: string;
   images: Array<{ id: number; imageUrl: string; fileId: string }>;
 } {
+  const normalizedImages = images.map((image) => ({
+    id: image.id,
+    imageUrl: image.imageUrl,
+    fileId: image.fileId,
+  }));
+
   return {
     ...row,
     inStock: row.inStock === 1,
-    images: images.map((image) => ({
-      id: image.id,
-      imageUrl: image.imageUrl,
-      fileId: image.fileId,
-    })),
+    images: normalizedImages,
   };
 }
 
 export async function GET(_request: Request, context: ProductRouteContext) {
   try {
-    await ensureProductSchema();
     const productId = await parseProductId(context);
 
     if (!productId) {
@@ -108,7 +109,6 @@ export async function GET(_request: Request, context: ProductRouteContext) {
 
 export async function PUT(request: Request, context: ProductRouteContext) {
   try {
-    await ensureProductSchema();
     const productId = await parseProductId(context);
 
     if (!productId) {
@@ -123,23 +123,26 @@ export async function PUT(request: Request, context: ProductRouteContext) {
     }
 
     const payload = parsed.data;
+    const modelNo = payload.modelNo.trim();
+
+    await db.query(`INSERT IGNORE INTO ${PRODUCT_MODELS_TABLE} (model_no) VALUES (?)`, [modelNo]);
 
     const [updateResult] = await db.query<ResultSetHeader>(
       `UPDATE ${PRODUCTS_TABLE}
        SET
          model_no = ?,
-         name = ?,
+         quantity = ?,
          description = ?,
          color = ?,
-         product_type = ?,
+         caliber = ?,
          in_stock = ?
        WHERE id = ?`,
       [
-        payload.modelNo,
-        payload.name,
+        modelNo,
+        payload.quantity,
         toNullableText(payload.description),
         payload.color,
-        payload.type,
+        payload.caliber,
         payload.inStock ? 1 : 0,
         productId,
       ],
@@ -175,7 +178,6 @@ export async function PUT(request: Request, context: ProductRouteContext) {
 
 export async function DELETE(_request: Request, context: ProductRouteContext) {
   try {
-    await ensureProductSchema();
     const productId = await parseProductId(context);
 
     if (!productId) {

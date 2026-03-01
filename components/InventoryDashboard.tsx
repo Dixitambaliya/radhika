@@ -35,10 +35,10 @@ import {
 
 const EMPTY_EDIT_FORM: ProductPayload = {
   modelNo: "",
-  name: "",
+  quantity: "",
   description: "",
   color: "",
-  type: "",
+  caliber: "",
   inStock: true,
   images: [],
 };
@@ -54,7 +54,7 @@ function formatDate(value: string): string {
 export default function InventoryDashboard() {
   const [products, setProducts] = useState<Product[]>([]);
   const [query, setQuery] = useState("");
-  const [typeFilter, setTypeFilter] = useState("");
+  const [caliberFilter, setCaliberFilter] = useState("");
   const [inStockFilter, setInStockFilter] = useState<InStockFilter>("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +72,7 @@ export default function InventoryDashboard() {
   const productTypes = useMemo(() => {
     const values = new Set<string>();
     for (const product of products) {
-      values.add(product.type);
+      values.add(product.caliber);
     }
     return Array.from(values).sort((left, right) => left.localeCompare(right));
   }, [products]);
@@ -84,7 +84,7 @@ export default function InventoryDashboard() {
     try {
       const rows = await getProducts({
         q: query,
-        type: typeFilter,
+        caliber: caliberFilter,
         inStock: inStockFilter,
       });
       setProducts(rows);
@@ -93,7 +93,7 @@ export default function InventoryDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [inStockFilter, query, typeFilter]);
+  }, [caliberFilter, inStockFilter, query]);
 
   useEffect(() => {
     loadProducts().catch((effectError) => {
@@ -105,10 +105,10 @@ export default function InventoryDashboard() {
     setEditingId(product.id);
     setEditForm({
       modelNo: product.modelNo,
-      name: product.name,
+      quantity: product.quantity,
       description: product.description ?? "",
       color: product.color,
-      type: product.type,
+      caliber: product.caliber,
       inStock: product.inStock,
       images: product.images.map((image) => ({
         imageUrl: image.imageUrl,
@@ -159,7 +159,7 @@ export default function InventoryDashboard() {
   }
 
   async function handleDelete(product: Product) {
-    const shouldDelete = window.confirm(`Delete ${product.name} (${product.modelNo})?`);
+    const shouldDelete = window.confirm(`Delete ${product.quantity} (${product.modelNo})?`);
     if (!shouldDelete) {
       return;
     }
@@ -186,7 +186,7 @@ export default function InventoryDashboard() {
                 Inventory Search
               </h1>
               <p className="text-sm text-slate-600">
-                Search by model/name, filter by type, and check in-stock status.
+                Search by model/quantity, filter by caliber, and check stock status.
               </p>
             </div>
             <Chip color="primary" variant="flat">
@@ -194,7 +194,7 @@ export default function InventoryDashboard() {
             </Chip>
           </div>
           <p className="status-strip px-3 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-amber-700">
-            Filter by stock and type to quickly edit or delete products.
+            Filter by stock and caliber to quickly edit or delete products.
           </p>
         </CardBody>
       </Card>
@@ -214,7 +214,7 @@ export default function InventoryDashboard() {
           >
             <Input
               variant="bordered"
-              label="Name / Model Search"
+              label="quantity / Model Search"
               placeholder="Search products..."
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -222,10 +222,10 @@ export default function InventoryDashboard() {
             />
             <Input
               variant="bordered"
-              label="Type Filter"
-              placeholder="e.g. Day & Date"
-              value={typeFilter}
-              onChange={(event) => setTypeFilter(event.target.value)}
+              label="Caliber Filter"
+              placeholder="e.g. 3135"
+              value={caliberFilter}
+              onChange={(event) => setCaliberFilter(event.target.value)}
               description={
                 productTypes.length
                   ? `Available: ${productTypes.join(", ")}`
@@ -246,7 +246,7 @@ export default function InventoryDashboard() {
               className="h-12 w-full bg-slate-200/70 font-semibold"
               onPress={() => {
                 setQuery("");
-                setTypeFilter("");
+                setCaliberFilter("");
                 setInStockFilter("all");
                 loadProducts().catch((refreshError) => {
                   setError(
@@ -283,11 +283,11 @@ export default function InventoryDashboard() {
             >
               <TableHeader>
                 <TableColumn>MODEL</TableColumn>
-                <TableColumn>NAME</TableColumn>
-                <TableColumn>TYPE</TableColumn>
+                <TableColumn>quantity</TableColumn>
+                <TableColumn>CALIBER</TableColumn>
                 <TableColumn>COLOR</TableColumn>
                 <TableColumn>STOCK</TableColumn>
-                <TableColumn>IMAGES</TableColumn>
+                <TableColumn>IMAGE</TableColumn>
                 <TableColumn>UPDATED</TableColumn>
                 <TableColumn>ACTIONS</TableColumn>
               </TableHeader>
@@ -295,8 +295,8 @@ export default function InventoryDashboard() {
                 {products.map((product) => (
                   <TableRow key={product.id}>
                     <TableCell className="font-semibold text-slate-900">{product.modelNo}</TableCell>
-                    <TableCell>{product.name}</TableCell>
-                    <TableCell>{product.type}</TableCell>
+                    <TableCell>{product.quantity}</TableCell>
+                    <TableCell>{product.caliber}</TableCell>
                     <TableCell>{product.color}</TableCell>
                     <TableCell>
                       <Chip color={product.inStock ? "success" : "danger"} variant="flat" size="sm">
@@ -304,16 +304,16 @@ export default function InventoryDashboard() {
                       </Chip>
                     </TableCell>
                     <TableCell>
-                      {product.images[0] ? (
+                      {product.images[0]?.imageUrl ? (
                         <div className="flex items-center gap-2">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={product.images[0].imageUrl}
-                            alt={product.name}
+                            src={product.images[0]?.imageUrl}
+                            alt={product.quantity}
                             className="h-8 w-8 rounded-md object-cover"
                           />
                           <span className="text-xs text-slate-500">
-                            {product.images.length} file(s)
+                            {product.images[0]?.imageUrl}
                           </span>
                         </div>
                       ) : (
@@ -363,9 +363,9 @@ export default function InventoryDashboard() {
               />
               <Input
                 variant="bordered"
-                label="Product Name"
-                value={editForm.name}
-                onChange={(event) => updateEditField("name", event.target.value)}
+                label="Quantity"
+                value={editForm.quantity}
+                onChange={(event) => updateEditField("quantity", event.target.value)}
                 classNames={filterFieldClassNames}
               />
               <Input
@@ -377,9 +377,9 @@ export default function InventoryDashboard() {
               />
               <Input
                 variant="bordered"
-                label="Type"
-                value={editForm.type}
-                onChange={(event) => updateEditField("type", event.target.value)}
+                label="Caliber"
+                value={editForm.caliber}
+                onChange={(event) => updateEditField("caliber", event.target.value)}
                 classNames={filterFieldClassNames}
               />
             </div>
@@ -397,7 +397,7 @@ export default function InventoryDashboard() {
               isSelected={editForm.inStock}
               onValueChange={(value) => updateEditField("inStock", value)}
             >
-              In stock
+              Stock Toggle
             </Switch>
           </ModalBody>
           <ModalFooter>

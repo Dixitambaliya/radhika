@@ -1,8 +1,7 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import {
-    addToast,
     Button,
     Card,
     CardBody,
@@ -11,16 +10,24 @@ import {
     Input,
     Switch,
     Textarea,
+    Select,
+    SelectItem,
 } from "@heroui/react";
 import ImageUploader from "@/components/ImageUploader";
-import { createProduct, type ProductPayload, type UploadedImage } from "@/lib/api";
+import {
+    createProduct,
+    getModelNumbers,
+    type ProductPayload,
+    type UploadedImage,
+} from "@/lib/api";
+import { appToast } from "@/lib/toast";
 
 const EMPTY_FORM: ProductPayload = {
     modelNo: "",
-    name: "",
+    quantity: "",
     description: "",
     color: "",
-    type: "",
+    caliber: "",
     inStock: true,
     images: [],
 };
@@ -28,26 +35,47 @@ const EMPTY_FORM: ProductPayload = {
 export default function ProductCreatePage() {
     const [form, setForm] = useState<ProductPayload>(EMPTY_FORM);
     const [saving, setSaving] = useState(false);
+    const [models, setModels] = useState<string[]>([]);
+    const [loadingModels, setLoadingModels] = useState(true);
 
     const inputStyles = {
         base: "w-full",
         label: "text-slate-700 font-medium",
         inputWrapper:
-            "min-h-14 rounded-xl border border-slate-300 bg-white px-4 shadow-sm transition-all " +
-            "data-[hover=true]:border-sky-400 " +
-            "group-data-[focus=true]:border-sky-500 " +
-            "focus-visible:ring-0",
-        input: "text-slate-900 placeholder:text-slate-400 focus:outline-none",
+            "min-h-14 rounded-xl border border-slate-300 bg-white px-4 shadow-sm transition-all",
+        input: "text-slate-900 placeholder:text-slate-400",
     };
+
+    // Load model numbers from API
+    useEffect(() => {
+        async function loadModels() {
+            try {
+                const rows = await getModelNumbers();
+                setModels(rows);
+            } catch (error) {
+                appToast("error", {
+                    title: "Failed to load models",
+                    description:
+                        error instanceof Error
+                            ? error.message
+                            : "Unable to fetch model numbers.",
+                });
+            } finally {
+                setLoadingModels(false);
+            }
+        }
+
+        loadModels();
+    }, []);
 
     async function handleSubmit(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();
 
-        if (!form.modelNo || !form.name || !form.color || !form.type) {
-            addToast({
+        if (!form.modelNo || !form.quantity || !form.color || !form.caliber) {
+            appToast("warning", {
                 title: "Missing required fields",
-                description: "Model number, name, color, and type are required.",
-                color: "warning",
+                description:
+                    "Model number, quantity, color, and caliber are required.",
             });
             return;
         }
@@ -58,24 +86,24 @@ export default function ProductCreatePage() {
             const created = await createProduct({
                 ...form,
                 modelNo: form.modelNo.trim(),
-                name: form.name.trim(),
+                quantity: form.quantity.trim(),
                 description: form.description.trim(),
                 color: form.color.trim(),
-                type: form.type.trim(),
+                caliber: form.caliber.trim(),
+                inStock: form.inStock,
             });
 
-            addToast({
+            appToast("success", {
                 title: "Product saved",
-                description: `${created.name} (${created.modelNo}) stored in database.`,
-                color: "success",
+                description: `${created.quantity} (${created.modelNo}) stored in database.`,
             });
 
             setForm(EMPTY_FORM);
         } catch (err) {
-            addToast({
+            appToast("error", {
                 title: "Save failed",
-                description: err instanceof Error ? err.message : "Failed to save",
-                color: "danger",
+                description:
+                    err instanceof Error ? err.message : "Failed to save product.",
             });
         } finally {
             setSaving(false);
@@ -101,10 +129,15 @@ export default function ProductCreatePage() {
                     </div>
 
                     <div className="flex gap-2">
-                        <Chip color={form.inStock ? "success" : "danger"} variant="flat">
+                        <Chip
+                            color={form.inStock ? "success" : "danger"}
+                            variant="flat"
+                        >
                             {form.inStock ? "In Stock" : "Out of Stock"}
                         </Chip>
-                        <Chip variant="flat">{form.images.length} image(s)</Chip>
+                        <Chip variant="flat">
+                            {form.images.length} image(s)
+                        </Chip>
                     </div>
                 </CardBody>
             </Card>
@@ -117,29 +150,56 @@ export default function ProductCreatePage() {
                         </h2>
                     </CardHeader>
 
-                    <CardBody className="rounded-2xl bg-slate-50 p-6">
+                    <CardBody className="p-6">
                         <form className="space-y-6" onSubmit={handleSubmit}>
                             <div className="grid gap-5 sm:grid-cols-2">
-                                <Input
-                                    isRequired
-                                    variant="bordered"
-                                    label="Model Number"
-                                    placeholder="e.g. 90127"
-                                    value={form.modelNo}
-                                    onChange={(e) =>
-                                        setForm({ ...form, modelNo: e.target.value })
-                                    }
-                                    classNames={inputStyles}
-                                />
+
+                                {/* Model Dropdown */}
+                                <div className="flex flex-col gap-1">
+                                    <label className="text-sm font-medium text-slate-700">
+                                        Model Number
+                                    </label>
+
+                                    <Select
+                                        isRequired
+                                        placeholder="Select model number"
+                                        selectedKeys={form.modelNo ? [form.modelNo] : []}
+                                        onSelectionChange={(keys) => {
+                                            const selected = Array.from(keys)[0] as string;
+                                            setForm((prev) => ({ ...prev, modelNo: selected }));
+                                        }}
+                                        popoverProps={{
+                                            placement: "bottom-start",
+                                            offset: 4,
+                                        }}
+                                        classNames={{
+                                            trigger:
+                                                "h-12 rounded-md border border-slate-400 bg-white px-4 pr-10 hover:border-slate-600 focus:border-blue-600 transition-all",
+                                            popoverContent:
+                                                "bg-white border border-slate-400 rounded-md shadow-md",
+                                            listbox:
+                                                "bg-white p-1 max-h-60 overflow-y-auto",
+                                        }}
+                                    >
+                                        {models.map((model) => (
+                                            <SelectItem
+                                                key={model}
+                                                className="rounded-sm px-3 py-2 hover:bg-slate-100 cursor-pointer"
+                                            >
+                                                {model}
+                                            </SelectItem>
+                                        ))}
+                                    </Select>
+                                </div>
 
                                 <Input
                                     isRequired
                                     variant="bordered"
-                                    label="Product Name"
-                                    placeholder="e.g. Date Master"
-                                    value={form.name}
+                                    label="Quantity"
+                                    placeholder="e.g. 25"
+                                    value={form.quantity}
                                     onChange={(e) =>
-                                        setForm({ ...form, name: e.target.value })
+                                        setForm({ ...form, quantity: e.target.value })
                                     }
                                     classNames={inputStyles}
                                 />
@@ -159,14 +219,28 @@ export default function ProductCreatePage() {
                                 <Input
                                     isRequired
                                     variant="bordered"
-                                    label="Type"
-                                    placeholder="e.g. Day & Date"
-                                    value={form.type}
+                                    label="Caliber"
+                                    placeholder="e.g. 3135"
+                                    value={form.caliber}
                                     onChange={(e) =>
-                                        setForm({ ...form, type: e.target.value })
+                                        setForm({ ...form, caliber: e.target.value })
                                     }
                                     classNames={inputStyles}
                                 />
+                            </div>
+
+                            <div className="flex items-center gap-3">
+                                <Switch
+                                    isSelected={form.inStock}
+                                    onValueChange={(value) =>
+                                        setForm({ ...form, inStock: value })
+                                    }
+                                    size="md"
+                                    color="success"
+                                />
+                                <span className="text-sm font-medium text-slate-700">
+                                    In Stock
+                                </span>
                             </div>
 
                             <Textarea
@@ -181,26 +255,13 @@ export default function ProductCreatePage() {
                                 classNames={inputStyles}
                             />
 
-                            {/* iOS style inline switch */}
-                            <Switch
-                                isSelected={form.inStock}
-                                onValueChange={(value) =>
-                                    setForm({ ...form, inStock: value })
-                                }
-                                size="md"
-                                color="success"
-                                classNames={{
-                                    base: "inline-flex items-center gap-1 w-auto",
-                                    label: "text-sm font-medium text-slate-700 whitespace-nowrap",
-                                }}
-                            >
-                                Mark as in stock
-                            </Switch>
-
                             <ImageUploader
                                 images={form.images}
                                 onChange={(images: UploadedImage[]) =>
-                                    setForm({ ...form, images })
+                                    setForm((current) => ({
+                                        ...current,
+                                        images,
+                                    }))
                                 }
                             />
 
@@ -234,13 +295,13 @@ export default function ProductCreatePage() {
                     </CardHeader>
 
                     <CardBody className="space-y-2 text-sm text-slate-600">
-                        <p>1. Fill required fields.</p>
-                        <p>2. Upload product images.</p>
-                        <p>3. Toggle stock status.</p>
-                        <p>4. Save product.</p>
+                        <p>1. Select model from dropdown.</p>
+                        <p>2. Fill required fields.</p>
+                        <p>3. Upload product images.</p>
+                        <p>4. Toggle stock status and save product.</p>
                     </CardBody>
                 </Card>
             </div>
         </div>
     );
-}
+} 

@@ -5,15 +5,15 @@ Modern full-stack stock management app with Next.js, MySQL, ImageKit, and HeroUI
 ## Pages
 
 - `/products/new` add product model details and upload multiple images
-- `/inventory` filter/search products by name/model, type, and in-stock status
+- `/inventory` filter/search products by model/quantity, caliber, and in-stock status
 
 ## Product Fields
 
 - `modelNo`
-- `name`
+- `quantity`
 - `description`
 - `color`
-- `type`
+- `caliber`
 - `inStock`
 - multiple images
 

@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { addToast, Button, Card, CardBody, Chip } from "@heroui/react";
+import { Button, Card, CardBody, Chip } from "@heroui/react";
 import { IKContext, IKUpload } from "imagekitio-react";
 import type { UploadedImage } from "@/lib/api";
+import { appToast } from "@/lib/toast";
 
 type ImageKitUploadResponse = {
   fileId: string;
@@ -34,10 +35,9 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
   const authenticator = async () => {
     const response = await fetch("/api/imagekit/auth");
     if (!response.ok) {
-      addToast({
+      appToast("error", {
         title: "Auth failed",
         description: "Image upload authorization failed.",
-        color: "danger",
       });
       throw new Error("Image upload auth failed");
     }
@@ -67,10 +67,9 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
                 className="w-full text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-slate-700 sm:w-auto"
                 onUploadStart={() => {
                   setUploading(true);
-                  addToast({
+                  appToast("info", {
                     title: "Upload started",
                     description: "Your image is being uploaded.",
-                    color: "primary",
                   });
                 }}
                 onSuccess={(response: ImageKitUploadResponse) => {
@@ -83,19 +82,17 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
                   ]);
                   setUploadCount((current) => current + 1);
                   setUploading(false);
-                  addToast({
+                  appToast("success", {
                     title: "Image uploaded",
                     description: "Image added to this product draft.",
-                    color: "success",
                   });
                 }}
                 onError={(error: unknown) => {
                   console.error(error);
                   setUploading(false);
-                  addToast({
+                  appToast("error", {
                     title: "Upload failed",
                     description: "Please try uploading this image again.",
-                    color: "danger",
                   });
                 }}
               />
@@ -127,10 +124,9 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
                     fullWidth
                     onPress={() => {
                       onChange(images.filter((entry) => entry.fileId !== image.fileId));
-                      addToast({
+                      appToast("warning", {
                         title: "Image removed",
                         description: "Removed from product import list.",
-                        color: "warning",
                       });
                     }}
                   >

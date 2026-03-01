@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 
 export const PRODUCTS_TABLE = "stock_products";
 export const PRODUCT_IMAGES_TABLE = "stock_product_images";
+export const PRODUCT_MODELS_TABLE = "stock_models";
 
 export interface ProductImageInput {
   imageUrl: string;
@@ -10,10 +11,10 @@ export interface ProductImageInput {
 
 export interface ProductInput {
   modelNo: string;
-  name: string;
+  quantity: string;
   description: string;
   color: string;
-  type: string;
+  caliber: string;
   inStock: boolean;
   images: ProductImageInput[];
 }
@@ -29,65 +30,16 @@ export const PRODUCT_SELECT_SQL = `
   SELECT
     id,
     model_no AS modelNo,
-    name,
+    quantity,
     description,
     color,
-    product_type AS type,
+    caliber,
     in_stock AS inStock,
     created_at AS createdAt,
     updated_at AS updatedAt
   FROM ${PRODUCTS_TABLE}
 `;
 
-export async function ensureProductSchema(): Promise<void> {
-  if (schemaReady) {
-    return;
-  }
-
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
-      await db.query(`
-        CREATE TABLE IF NOT EXISTS ${PRODUCTS_TABLE} (
-          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-          model_no VARCHAR(120) NOT NULL,
-          name VARCHAR(180) NOT NULL,
-          description TEXT NULL,
-          color VARCHAR(120) NOT NULL,
-          product_type VARCHAR(120) NOT NULL,
-          in_stock TINYINT(1) NOT NULL DEFAULT 1,
-          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          PRIMARY KEY (id),
-          UNIQUE KEY uq_model_no (model_no),
-          KEY idx_name (name),
-          KEY idx_type (product_type),
-          KEY idx_in_stock (in_stock),
-          KEY idx_updated_at (updated_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      await db.query(`
-        CREATE TABLE IF NOT EXISTS ${PRODUCT_IMAGES_TABLE} (
-          id INT UNSIGNED NOT NULL AUTO_INCREMENT,
-          product_id INT UNSIGNED NOT NULL,
-          image_url TEXT NOT NULL,
-          imagekit_file_id VARCHAR(255) NOT NULL,
-          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          PRIMARY KEY (id),
-          KEY idx_product_id (product_id),
-          CONSTRAINT fk_product_images_product
-            FOREIGN KEY (product_id)
-            REFERENCES ${PRODUCTS_TABLE}(id)
-            ON DELETE CASCADE
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      schemaReady = true;
-    })();
-  }
-
-  await schemaPromise;
-}
 
 export function parseProductInput(payload: unknown): ParseResult {
   if (!payload || typeof payload !== "object") {
@@ -95,21 +47,29 @@ export function parseProductInput(payload: unknown): ParseResult {
   }
 
   const row = payload as Record<string, unknown>;
+  const hasInStockValue = Object.prototype.hasOwnProperty.call(row, "inStock");
+  const parsedInStock = hasInStockValue ? asBoolean(row.inStock) : true;
+  const parsedImages = asImages(row.images);
 
   const parsed: ProductInput = {
     modelNo: asText(row.modelNo),
-    name: asText(row.name),
+    quantity: asText(row.quantity),
     description: asText(row.description),
     color: asText(row.color),
-    type: asText(row.type),
-    inStock: asBoolean(row.inStock),
-    images: asImages(row.images),
+    caliber: asText(row.caliber),
+    inStock: parsedInStock,
+    images: parsedImages,
   };
 
-  if (!parsed.modelNo || !parsed.name || !parsed.color || !parsed.type) {
+  if (
+    !parsed.modelNo ||
+    !parsed.quantity ||
+    !parsed.color ||
+    !parsed.caliber
+  ) {
     return {
       ok: false,
-      error: "modelNo, name, color, and type are required",
+      error: "modelNo, quantity, color, and caliber are required",
     };
   }
 
@@ -130,7 +90,13 @@ export function asBoolean(value: unknown): boolean {
   }
 
   const text = asText(value).toLowerCase();
-  return text === "true" || text === "1" || text === "yes" || text === "in";
+  return (
+    text === "true" ||
+    text === "1" ||
+    text === "yes" ||
+    text === "in" ||
+    text === "in stock"
+  );
 }
 
 function asImages(value: unknown): ProductImageInput[] {

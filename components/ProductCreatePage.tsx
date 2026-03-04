@@ -278,7 +278,7 @@ export default function ProductCreatePage() {
                                 <Button
                                     variant="flat"
                                     className="bg-slate-200 px-8"
-                                    onPress={() => setForm(EMPTY_FORM)}
+                                    onClick={() => setForm(EMPTY_FORM)}
                                 >
                                     Reset
                                 </Button>

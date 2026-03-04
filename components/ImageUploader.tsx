@@ -5,6 +5,7 @@ import { Button, Card, CardBody, Chip } from "@heroui/react";
 import { IKContext, IKUpload } from "imagekitio-react";
 import type { UploadedImage } from "@/lib/api";
 import { appToast } from "@/lib/toast";
+import { surfaceCardClassName } from "@/lib/ui-classes";
 
 type ImageKitUploadResponse = {
   fileId: string;
@@ -46,7 +47,7 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
   };
 
   return (
-    <Card className="surface-card border border-slate-200/80 shadow-none">
+    <Card className={`${surfaceCardClassName} border border-slate-200/80 shadow-none`}>
       <CardBody className="space-y-3">
         <div>
           <p className="text-sm font-semibold uppercase tracking-[0.12em] text-slate-800">Model Images</p>
@@ -122,7 +123,7 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
                     color="danger"
                     variant="flat"
                     fullWidth
-                    onPress={() => {
+                    onClick={() => {
                       onChange(images.filter((entry) => entry.fileId !== image.fileId));
                       appToast("warning", {
                         title: "Image removed",

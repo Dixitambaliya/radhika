@@ -1,8 +1,9 @@
 "use client";
 
-import { Avatar, Button, Card, CardBody, Chip, Divider } from "@heroui/react";
+import { Avatar, Button, Card, CardBody, Chip } from "@heroui/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { surfaceCardClassName } from "@/lib/ui-classes";
 
 const navLinks = [
   { href: "/", label: "Home" },
@@ -15,7 +16,9 @@ export default function AppNavbar() {
 
   return (
     <>
-      <Card className="surface-card border border-sky-600/30 bg-gradient-to-br from-slate-950 via-slate-900 to-cyan-950 text-slate-100 lg:hidden">
+      <Card
+        className={`${surfaceCardClassName} border border-sky-600/30 bg-gradient-to-br from-slate-950 via-slate-900 to-cyan-950 text-slate-100 lg:hidden`}
+      >
         <CardBody className="space-y-3 p-4">
           <div className="flex items-center justify-between">
             <div>
@@ -57,7 +60,9 @@ export default function AppNavbar() {
       </Card>
 
       <aside className="hidden w-full space-y-4 lg:sticky lg:top-6 lg:flex lg:h-[calc(100vh-3rem)] lg:w-[300px] lg:flex-shrink-0">
-        <Card className="surface-card border border-sky-700/25 bg-gradient-to-b from-slate-950 via-slate-900 to-cyan-950 text-slate-100 lg:h-full">
+        <Card
+          className={`${surfaceCardClassName} border border-sky-700/25 bg-gradient-to-b from-slate-950 via-slate-900 to-cyan-950 text-slate-100 lg:h-full`}
+        >
           <CardBody className="gap-4 p-4 lg:p-5">
             <div className="space-y-1">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-300/80">

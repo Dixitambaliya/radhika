@@ -10,6 +10,7 @@ import {
   Chip,
   CircularProgress,
 } from "@heroui/react";
+import { statusStripClassName, surfaceCardClassName } from "@/lib/ui-classes";
 
 export default function HomePage() {
   const activities = [
@@ -47,7 +48,7 @@ export default function HomePage() {
 
   return (
     <div className="space-y-4 lg:space-y-5">
-      <Card className="surface-card border-none">
+      <Card className={`${surfaceCardClassName} border-none`}>
         <CardBody className="flex flex-row items-center justify-between p-4">
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">Home</h1>
@@ -67,7 +68,7 @@ export default function HomePage() {
         </CardBody>
       </Card>
 
-      <div className="status-strip flex items-center justify-between px-4 py-2">
+      <div className={`${statusStripClassName} flex items-center justify-between px-4 py-2`}>
         <p className="text-xs font-semibold uppercase tracking-[0.12em] text-amber-700">
           Confirm your email address: emilie.simchenko@company.co
         </p>
@@ -76,7 +77,7 @@ export default function HomePage() {
 
       <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
         <div className="space-y-4">
-          <Card className="surface-card border-none">
+          <Card className={`${surfaceCardClassName} border-none`}>
             <CardHeader className="pb-0">
               <div className="space-y-2">
                 <p className="text-2xl font-semibold text-slate-900">Completed Tasks</p>
@@ -102,7 +103,7 @@ export default function HomePage() {
           </Card>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Card className="surface-card border-none">
+            <Card className={`${surfaceCardClassName} border-none`}>
               <CardBody className="items-center gap-3 py-6">
                 <p className="text-2xl font-semibold text-slate-800">Working Rate</p>
                 <CircularProgress
@@ -119,7 +120,7 @@ export default function HomePage() {
               </CardBody>
             </Card>
 
-            <Card className="surface-card border-none">
+            <Card className={`${surfaceCardClassName} border-none`}>
               <CardBody className="items-center gap-3 py-6">
                 <p className="text-2xl font-semibold text-slate-800">Performance</p>
                 <CircularProgress
@@ -137,7 +138,7 @@ export default function HomePage() {
             </Card>
           </div>
 
-          <Card className="surface-card border-none">
+          <Card className={`${surfaceCardClassName} border-none`}>
             <CardHeader className="flex items-center justify-between">
               <h2 className="text-2xl font-semibold text-slate-900">Today Tasks</h2>
               <Button
@@ -172,7 +173,7 @@ export default function HomePage() {
           </Card>
         </div>
 
-        <Card className="surface-card border-none">
+        <Card className={`${surfaceCardClassName} border-none`}>
           <CardHeader>
             <h2 className="text-3xl font-bold tracking-tight text-slate-900">Activity</h2>
           </CardHeader>

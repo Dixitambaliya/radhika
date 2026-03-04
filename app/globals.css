@@ -1,4 +1,11 @@
 @import "tailwindcss";
+
+@source "./app/**/*.{js,ts,jsx,tsx}";
+@source "./components/**/*.{js,ts,jsx,tsx}";
+@source "./lib/**/*.{js,ts,jsx,tsx}";
+@source "../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
+
+@plugin "../tailwind.heroui.plugin.mjs";
 @import "react-toastify/dist/ReactToastify.css";
 
 :root {
@@ -15,10 +22,6 @@
   --accent: #2563eb;
 }
 
-* {
-  box-sizing: border-box;
-}
-
 html,
 body {
   min-height: 100%;
@@ -31,16 +34,6 @@ body {
   background: linear-gradient(180deg, var(--dashboard-bg-soft) 0%, var(--dashboard-bg) 100%);
 }
 
-h1,
-h2,
-h3 {
-  font-family: var(--font-heading), var(--font-body), sans-serif;
-}
-
-a {
-  color: inherit;
-}
-
 .dashboard-shell {
   min-height: 100vh;
   background:
@@ -49,19 +42,8 @@ a {
     linear-gradient(180deg, var(--dashboard-bg-soft) 0%, var(--dashboard-bg) 100%);
 }
 
-.surface-card {
-  border: 1px solid color-mix(in srgb, var(--line) 92%, white);
-  border-radius: 16px;
-  background: linear-gradient(180deg, #fbfdff 0%, #f2f6fd 100%);
-  box-shadow:
-    0 1px 0 rgba(15, 23, 42, 0.04),
-    0 8px 20px rgba(15, 23, 42, 0.07);
-}
-
-.status-strip {
-  border: 1px solid #f3d7a4;
-  border-radius: 12px;
-  background: linear-gradient(180deg, #fef4df 0%, #feefd2 100%);
+[data-overlay-container] {
+  z-index: 1000;
 }
 
 .Toastify__toast-container {

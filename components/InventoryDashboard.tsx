@@ -13,6 +13,7 @@ import {
   ModalContent,
   ModalFooter,
   ModalHeader,
+  Pagination,
   Switch,
   Tab,
   Table,
@@ -30,10 +31,14 @@ import {
   deleteProduct,
   deleteProductImage,
   getProductById,
+  getProductTypes,
   getProducts,
   updateProduct,
   type InStockFilter,
+  type PaginationMeta,
   type Product,
+  type ProductTypeOption,
+  type QuantityCompareFilter,
   type ProductImage,
   type ProductPayload,
 } from "@/lib/api";
@@ -46,7 +51,9 @@ type ImageKitUploadResponse = {
 };
 
 const EMPTY_EDIT_FORM: ProductPayload = {
+  modelId: null,
   modelNo: "",
+  type: "",
   quantity: "",
   description: "",
   color: "",
@@ -55,9 +62,23 @@ const EMPTY_EDIT_FORM: ProductPayload = {
   images: [],
 };
 
+const DEFAULT_PAGE_SIZE = 10;
+type QuantityCompareUiFilter = "none" | QuantityCompareFilter;
+
+const INITIAL_PAGINATION: PaginationMeta = {
+  page: 1,
+  pageSize: DEFAULT_PAGE_SIZE,
+  totalItems: 0,
+  totalPages: 0,
+  hasNextPage: false,
+  hasPreviousPage: false,
+};
+
 function toEditForm(product: Product): ProductPayload {
   return {
+    modelId: product.modelId,
     modelNo: product.modelNo,
+    type: product.type,
     quantity: product.quantity,
     description: product.description ?? "",
     color: product.color,
@@ -81,8 +102,14 @@ function formatDate(value: string): string {
 export default function InventoryDashboard() {
   const [products, setProducts] = useState<Product[]>([]);
   const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
   const [caliberFilter, setCaliberFilter] = useState("");
+  const [typeOptions, setTypeOptions] = useState<ProductTypeOption[]>([]);
   const [inStockFilter, setInStockFilter] = useState<InStockFilter>("all");
+  const [quantityCompare, setQuantityCompare] = useState<QuantityCompareUiFilter>("none");
+  const [quantityFilterValue, setQuantityFilterValue] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pagination, setPagination] = useState<PaginationMeta>(INITIAL_PAGINATION);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -117,7 +144,7 @@ export default function InventoryDashboard() {
 
   const filterFieldClassNames = {
     inputWrapper:
-      "min-h-12 bg-white px-3 shadow-none border-none ring-0 focus-within:ring-0 focus-within:shadow-none data-[focus=true]:border-none data-[focus=true]:ring-0",
+      "min-h-12 bg-white px-2 shadow-none border-none ring-0 focus-within:ring-0 focus-within:shadow-none data-[focus=true]:border-none data-[focus=true]:ring-0",
     input: "outline-none focus:outline-none focus:ring-0 focus-visible:outline-none",
   };
 
@@ -127,8 +154,10 @@ export default function InventoryDashboard() {
 
   const stockTabSharedClassName =
     "h-10 min-w-[140px] border font-semibold transition-colors data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35";
+  const quantityTabSharedClassName =
+    "h-9 min-w-[95px] border font-semibold text-sm transition-colors data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35";
 
-  const productTypes = useMemo(() => {
+  const availableCalibers = useMemo(() => {
     const values = new Set<string>();
     for (const product of products) {
       values.add(product.caliber);
@@ -136,23 +165,52 @@ export default function InventoryDashboard() {
     return Array.from(values).sort((left, right) => left.localeCompare(right));
   }, [products]);
 
+  const paginationRangeLabel = useMemo(() => {
+    if (!pagination.totalItems) {
+      return "Showing 0 to 0 of 0";
+    }
+
+    const start = (pagination.page - 1) * pagination.pageSize + 1;
+    const end = Math.min(pagination.totalItems, pagination.page * pagination.pageSize);
+    return `Showing ${start} to ${end} of ${pagination.totalItems}`;
+  }, [pagination]);
+
   const loadProducts = useCallback(async () => {
     setLoading(true);
     setError(null);
 
     try {
-      const rows = await getProducts({
-        q: query,
-        caliber: caliberFilter,
-        inStock: inStockFilter,
-      });
-      setProducts(rows);
+      const quantityAmount = quantityFilterValue.trim();
+      const includeQuantityFilter = quantityCompare !== "none" && quantityAmount.length > 0;
+      const parsedQuantityValue = Number(quantityAmount);
+      const isQuantityValueValid = Number.isFinite(parsedQuantityValue) && parsedQuantityValue >= 0;
+
+      const [response, fetchedTypes] = await Promise.all([
+        getProducts({
+          q: query,
+          type: typeFilter,
+          caliber: caliberFilter,
+          inStock: inStockFilter,
+          quantityCompare: includeQuantityFilter && isQuantityValueValid ? quantityCompare : undefined,
+          quantityValue: includeQuantityFilter && isQuantityValueValid ? parsedQuantityValue : undefined,
+          page: currentPage,
+          pageSize: DEFAULT_PAGE_SIZE,
+        }),
+        getProductTypes(),
+      ]);
+      setProducts(response.items);
+      setPagination(response.pagination);
+      setTypeOptions(fetchedTypes);
+
+      if (response.pagination.page !== currentPage) {
+        setCurrentPage(response.pagination.page);
+      }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Failed to load inventory");
     } finally {
       setLoading(false);
     }
-  }, [caliberFilter, inStockFilter, query]);
+  }, [caliberFilter, currentPage, inStockFilter, query, quantityCompare, quantityFilterValue, typeFilter]);
 
   const authenticator = useCallback(async () => {
     const response = await fetch("/api/imagekit/auth");
@@ -231,6 +289,28 @@ export default function InventoryDashboard() {
 
   async function submitFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const quantityAmount = quantityFilterValue.trim();
+    const hasQuantityAmount = quantityAmount.length > 0;
+    const hasQuantityCompare = quantityCompare !== "none";
+
+    if (hasQuantityAmount !== hasQuantityCompare) {
+      setError("Select both quantity condition and amount to apply quantity filtering.");
+      return;
+    }
+
+    if (hasQuantityAmount) {
+      const parsedQuantityValue = Number(quantityAmount);
+      if (!Number.isFinite(parsedQuantityValue) || parsedQuantityValue < 0) {
+        setError("Quantity amount must be a valid non-negative number.");
+        return;
+      }
+    }
+
+    if (currentPage !== 1) {
+      setCurrentPage(1);
+      return;
+    }
+
     await loadProducts();
   }
 
@@ -423,17 +503,17 @@ export default function InventoryDashboard() {
                 Inventory Search
               </h1>
               <p className="text-sm text-slate-600">
-                Search by model/quantity, filter by caliber, and check stock status.
+                Search by model/quantity text, filter by type and caliber, compare quantity, and check stock status.
               </p>
             </div>
             <Chip color="primary" variant="flat">
-              {products.length} Item(s)
+              {pagination.totalItems} Item(s)
             </Chip>
           </div>
           <p
             className={`${statusStripClassName} px-3 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-amber-700`}
           >
-            Filter by stock and caliber to quickly edit or delete products.
+            Filter by stock, type, and caliber to quickly edit or delete products.
           </p>
         </CardBody>
       </Card>
@@ -448,7 +528,7 @@ export default function InventoryDashboard() {
       <Card className={`${surfaceCardClassName} border border-slate-200/80 from-slate-50 to-slate-100/45`}>
         <CardHeader className="pb-1">
           <form
-            className="grid w-full items-end gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 xl:grid-cols-[minmax(320px,1.6fr)_minmax(240px,1fr)_140px_140px]"
+            className="grid w-full items-end gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 xl:grid-cols-[minmax(240px,1.3fr)_minmax(180px,0.9fr)_minmax(180px,0.9fr)_minmax(280px,1.2fr)_minmax(160px,0.8fr)_100px_100px]"
             onSubmit={submitFilters}
           >
             <Input
@@ -456,26 +536,99 @@ export default function InventoryDashboard() {
               label="quantity / Model Search"
               placeholder="Search products..."
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setCurrentPage(1);
+              }}
               classNames={filterFieldClassNames}
             />
+            <div className="rounded-xl border border-slate-200/80 bg-white/85 p-2">
+              <label className="px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                Type Filter
+              </label>
+              <select
+                value={typeFilter}
+                onChange={(event) => {
+                  setTypeFilter(event.target.value);
+                  setCurrentPage(1);
+                }}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-sky-400"
+              >
+                <option value="">All Types</option>
+                {typeOptions.map((entry) => (
+                  <option key={entry.type} value={entry.type}>
+                    {entry.type}
+                  </option>
+                ))}
+              </select>
+            </div>
             <Input
               variant="flat"
               label="Caliber Filter"
               placeholder="e.g. 3135"
               value={caliberFilter}
-              onChange={(event) => setCaliberFilter(event.target.value)}
+              onChange={(event) => {
+                setCaliberFilter(event.target.value);
+                setCurrentPage(1);
+              }}
               description={
-                productTypes.length
-                  ? `Available: ${productTypes.join(", ")}`
+                availableCalibers.length
+                  ? `Available: ${availableCalibers.join(", ")}`
                   : undefined
               }
+              classNames={filterFieldClassNames}
+            />
+            <div className="w-full space-y-1 rounded-xl border border-slate-200/80 bg-white/85 p-2">
+              <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                Quantity Condition
+              </p>
+              <Tabs
+                selectedKey={quantityCompare}
+                onSelectionChange={(key) => {
+                  setQuantityCompare(String(key) as QuantityCompareUiFilter);
+                  setCurrentPage(1);
+                }}
+                variant="light"
+                classNames={{
+                  tabList: "gap-2 rounded-lg bg-transparent p-0",
+                  cursor: "hidden",
+                }}
+              >
+                <Tab
+                  key="none"
+                  title="Any"
+                  className={`${quantityTabSharedClassName} border-slate-300 bg-white text-slate-700 data-[hover-unselected=true]:bg-slate-100 data-[selected=true]:border-slate-500 data-[selected=true]:bg-slate-200/70 data-[selected=true]:text-slate-900`}
+                />
+                <Tab
+                  key="lt"
+                  title="Less Than"
+                  className={`${quantityTabSharedClassName} border-sky-300 bg-sky-50/40 text-sky-700 data-[hover-unselected=true]:bg-sky-100/60 data-[selected=true]:border-sky-500 data-[selected=true]:bg-sky-200/70 data-[selected=true]:text-sky-900`}
+                />
+                <Tab
+                  key="gt"
+                  title="Greater Than"
+                  className={`${quantityTabSharedClassName} border-emerald-300 bg-emerald-50/35 text-emerald-700 data-[hover-unselected=true]:bg-emerald-100/60 data-[selected=true]:border-emerald-500 data-[selected=true]:bg-emerald-200/70 data-[selected=true]:text-emerald-900`}
+                />
+              </Tabs>
+            </div>
+            <Input
+              variant="flat"
+              type="number"
+              min={0}
+              step="1"
+              label="Quantity Amount"
+              placeholder="e.g. 50"
+              value={quantityFilterValue}
+              onChange={(event) => {
+                setQuantityFilterValue(event.target.value);
+                setCurrentPage(1);
+              }}
               classNames={filterFieldClassNames}
             />
             <Button
               type="submit"
               color="primary"
-              className="h-12 w-full font-semibold shadow-sm"
+              className="h-12 w-auto min-w-[92px] justify-self-start px-4 font-semibold shadow-sm"
               isDisabled={loading}
             >
               Apply
@@ -485,15 +638,12 @@ export default function InventoryDashboard() {
               className="h-12 w-full bg-slate-200/70 font-semibold"
               onClick={() => {
                 setQuery("");
+                setTypeFilter("");
                 setCaliberFilter("");
                 setInStockFilter("all");
-                loadProducts().catch((refreshError) => {
-                  setError(
-                    refreshError instanceof Error
-                      ? refreshError.message
-                      : "Failed to refresh inventory",
-                  );
-                });
+                setQuantityCompare("none");
+                setQuantityFilterValue("");
+                setCurrentPage(1);
               }}
             >
               Reset
@@ -504,7 +654,10 @@ export default function InventoryDashboard() {
           <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-2">
             <Tabs
               selectedKey={inStockFilter}
-              onSelectionChange={(key) => setInStockFilter(String(key) as InStockFilter)}
+              onSelectionChange={(key) => {
+                setInStockFilter(String(key) as InStockFilter);
+                setCurrentPage(1);
+              }}
               variant="bordered"
               classNames={{
                 tabList: "gap-2 rounded-lg bg-transparent p-0",
@@ -536,10 +689,11 @@ export default function InventoryDashboard() {
               classNames={{
                 table: "min-w-[980px] table-fixed",
               }}
-              
+
             >
               <TableHeader className="mt-10">
                 <TableColumn className="text-left">MODEL</TableColumn>
+                <TableColumn className="text-left">TYPE</TableColumn>
                 <TableColumn className="text-left">QUANTITY</TableColumn>
                 <TableColumn className="text-left">CALIBER</TableColumn>
                 <TableColumn className="text-left">COLOR</TableColumn>
@@ -550,9 +704,10 @@ export default function InventoryDashboard() {
               </TableHeader>
               <TableBody emptyContent={loading ? "Loading inventory..." : "No products found."}>
                 {products.map((product) => (
-                  
+
                   <TableRow key={product.id} className="group hover:bg-slate-100/50">
                     <TableCell className="font-semibold text-slate-900">{product.modelNo}</TableCell>
+                    <TableCell>{product.type || "-"}</TableCell>
                     <TableCell>{product.quantity}</TableCell>
                     <TableCell>{product.caliber}</TableCell>
                     <TableCell>{product.color}</TableCell>
@@ -561,17 +716,13 @@ export default function InventoryDashboard() {
                         {product.inStock ? "In Stock" : "Out of Stock"}
                       </Chip>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="text-center">
                       {product.images[0]?.imageUrl ? (
-                        <div className="flex items-center gap-2">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={product.images[0].imageUrl}
-                            alt={product.quantity}
-                            className="h-8 w-8 rounded-md object-cover"
-                          />
-                          <span className="text-xs text-slate-500">{product.images[0].imageUrl}</span>
-                        </div>
+                        <img
+                          src={product.images[0].imageUrl}
+                          alt={product.modelNo}
+                          className="h-10 w-10 rounded-md object-cover mx-auto"
+                        />
                       ) : (
                         <span className="text-xs text-slate-400">No image</span>
                       )}
@@ -606,6 +757,20 @@ export default function InventoryDashboard() {
                 ))}
               </TableBody>
             </Table>
+          </div>
+
+          <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+            <p className="text-xs font-medium text-slate-500">{paginationRangeLabel}</p>
+            <Pagination
+              showControls
+              isCompact
+              color="primary"
+              variant="flat"
+              page={pagination.page}
+              total={Math.max(pagination.totalPages, 1)}
+              isDisabled={loading || pagination.totalPages <= 1}
+              onChange={setCurrentPage}
+            />
           </div>
         </CardBody>
       </Card>
@@ -675,7 +840,10 @@ export default function InventoryDashboard() {
                 variant="bordered"
                 label="Model Number"
                 value={editForm.modelNo}
-                onChange={(event) => updateEditField("modelNo", event.target.value)}
+                onChange={(event) => {
+                  updateEditField("modelNo", event.target.value);
+                  updateEditField("modelId", null);
+                }}
                 classNames={editFieldClassNames}
               />
               <Input
@@ -683,6 +851,13 @@ export default function InventoryDashboard() {
                 label="Quantity"
                 value={editForm.quantity}
                 onChange={(event) => updateEditField("quantity", event.target.value)}
+                classNames={editFieldClassNames}
+              />
+              <Input
+                variant="bordered"
+                label="Type"
+                value={editForm.type}
+                onChange={(event) => updateEditField("type", event.target.value)}
                 classNames={editFieldClassNames}
               />
               <Input
@@ -869,7 +1044,8 @@ export default function InventoryDashboard() {
                   {deleteCandidate.quantity} ({deleteCandidate.modelNo})
                 </p>
                 <p className="text-xs text-rose-700">
-                  Caliber {deleteCandidate.caliber} - {deleteCandidate.inStock ? "In Stock" : "Out of Stock"}
+                  Type {deleteCandidate.type} | Caliber {deleteCandidate.caliber} -{" "}
+                  {deleteCandidate.inStock ? "In Stock" : "Out of Stock"}
                 </p>
               </div>
             )}

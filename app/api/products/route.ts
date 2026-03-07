@@ -2,17 +2,20 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import {
+  ensureProductSchema,
   PRODUCT_IMAGES_TABLE,
-  PRODUCT_MODELS_TABLE,
   PRODUCT_SELECT_SQL,
   PRODUCTS_TABLE,
   parseProductInput,
+  resolveModelRecord,
   toNullableText,
 } from "@/lib/products";
 
 type ProductRow = RowDataPacket & {
   id: number;
+  modelId: number | null;
   modelNo: string;
+  type: string;
   quantity: string;
   description: string | null;
   color: string;
@@ -29,6 +32,10 @@ type ProductImageRow = RowDataPacket & {
   fileId: string;
 };
 
+type ProductCountRow = RowDataPacket & {
+  totalItems: number;
+};
+
 type ProductResponse = Omit<ProductRow, "inStock"> & {
   inStock: boolean;
   images: Array<{
@@ -37,6 +44,36 @@ type ProductResponse = Omit<ProductRow, "inStock"> & {
     fileId: string;
   }>;
 };
+
+type ProductListResponse = {
+  items: ProductResponse[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalItems: number;
+    totalPages: number;
+    hasNextPage: boolean;
+    hasPreviousPage: boolean;
+  };
+};
+
+const DEFAULT_PAGE = 1;
+const DEFAULT_PAGE_SIZE = 10;
+const MAX_PAGE_SIZE = 100;
+const NUMERIC_QUANTITY_REGEX = "^[-]?[0-9]+([.][0-9]+)?$";
+
+function asPositiveInt(value: string | null, fallback: number): number {
+  if (!value) {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return fallback;
+  }
+
+  return parsed;
+}
 
 function normalizeProducts(rows: ProductRow[], imageRows: ProductImageRow[]): ProductResponse[] {
   const imagesByProduct = new Map<
@@ -70,38 +107,120 @@ function normalizeProducts(rows: ProductRow[], imageRows: ProductImageRow[]): Pr
 
 export async function GET(request: Request) {
   try {
+    await ensureProductSchema();
 
     const { searchParams } = new URL(request.url);
     const q = searchParams.get("q")?.trim() ?? "";
-    const caliber = searchParams.get("caliber")?.trim() ?? searchParams.get("type")?.trim() ?? "";
+    const type = searchParams.get("type")?.trim() ?? "";
+    const caliber = searchParams.get("caliber")?.trim() ?? "";
     const inStock = searchParams.get("inStock")?.trim() ?? "all";
+    const quantityCompareRaw = searchParams.get("quantityCompare")?.trim().toLowerCase() ?? "";
+    const quantityValueRaw = searchParams.get("quantityValue")?.trim() ?? "";
+    const hasQuantityCompare = Boolean(quantityCompareRaw);
+    const hasQuantityValue = Boolean(quantityValueRaw);
 
-    let sql = `${PRODUCT_SELECT_SQL} WHERE 1 = 1`;
-    const params: string[] = [];
+    if (hasQuantityCompare !== hasQuantityValue) {
+      return NextResponse.json(
+        { error: "quantityCompare and quantityValue must be provided together" },
+        { status: 400 },
+      );
+    }
+
+    let quantityCompare: "lt" | "gt" | null = null;
+    let quantityValue: number | null = null;
+
+    if (hasQuantityCompare && hasQuantityValue) {
+      if (quantityCompareRaw !== "lt" && quantityCompareRaw !== "gt") {
+        return NextResponse.json(
+          { error: "quantityCompare must be one of: lt, gt" },
+          { status: 400 },
+        );
+      }
+
+      const parsedQuantityValue = Number.parseFloat(quantityValueRaw);
+      if (!Number.isFinite(parsedQuantityValue) || parsedQuantityValue < 0) {
+        return NextResponse.json(
+          { error: "quantityValue must be a valid non-negative number" },
+          { status: 400 },
+        );
+      }
+
+      quantityCompare = quantityCompareRaw;
+      quantityValue = parsedQuantityValue;
+    }
+
+    const requestedPage = asPositiveInt(searchParams.get("page"), DEFAULT_PAGE);
+    const requestedPageSize = asPositiveInt(searchParams.get("pageSize"), DEFAULT_PAGE_SIZE);
+    const pageSize = Math.min(requestedPageSize, MAX_PAGE_SIZE);
+
+    let whereSql = " WHERE 1 = 1";
+    const filterParams: Array<string | number> = [];
 
     if (q) {
       const token = `%${q}%`;
-      sql += " AND (quantity LIKE ? OR model_no LIKE ?)";
-      params.push(token, token);
+      whereSql += " AND (quantity LIKE ? OR model_no LIKE ? OR product_type LIKE ?)";
+      filterParams.push(token, token, token);
+    }
+
+    if (type) {
+      whereSql += " AND product_type = ?";
+      filterParams.push(type);
     }
 
     if (caliber) {
-      sql += " AND caliber = ?";
-      params.push(caliber);
+      whereSql += " AND caliber = ?";
+      filterParams.push(caliber);
     }
 
     if (inStock === "true") {
-      sql += " AND in_stock = 1";
+      whereSql += " AND in_stock = 1";
     } else if (inStock === "false") {
-      sql += " AND in_stock = 0";
+      whereSql += " AND in_stock = 0";
     }
 
-    sql += " ORDER BY updated_at DESC, id DESC";
+    if (quantityCompare && quantityValue !== null) {
+      whereSql +=
+        quantityCompare === "lt"
+          ? " AND quantity REGEXP ? AND CAST(quantity AS DECIMAL(20,4)) < ?"
+          : " AND quantity REGEXP ? AND CAST(quantity AS DECIMAL(20,4)) > ?";
+      filterParams.push(NUMERIC_QUANTITY_REGEX, quantityValue);
+    }
 
-    const [rows] = await db.query<ProductRow[]>(sql, params);
+    const [countRows] = await db.query<ProductCountRow[]>(
+      `SELECT COUNT(*) AS totalItems
+       FROM ${PRODUCTS_TABLE}${whereSql}`,
+      filterParams,
+    );
+
+    const totalItems = Number(countRows[0]?.totalItems ?? 0);
+    const totalPages = totalItems > 0 ? Math.ceil(totalItems / pageSize) : 0;
+    const page = totalPages > 0 ? Math.min(requestedPage, totalPages) : DEFAULT_PAGE;
+    const offset = (page - 1) * pageSize;
+
+    const queryParams: Array<string | number> = [...filterParams, pageSize, offset];
+    const [rows] = await db.query<ProductRow[]>(
+      `${PRODUCT_SELECT_SQL}${whereSql}
+       ORDER BY updated_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
+      queryParams,
+    );
+
+    const responseBase: Omit<ProductListResponse, "items"> = {
+      pagination: {
+        page,
+        pageSize,
+        totalItems,
+        totalPages,
+        hasNextPage: totalPages > 0 && page < totalPages,
+        hasPreviousPage: page > DEFAULT_PAGE,
+      },
+    };
 
     if (!rows.length) {
-      return NextResponse.json([]);
+      return NextResponse.json({
+        ...responseBase,
+        items: [],
+      });
     }
 
     const ids = rows.map((row) => row.id);
@@ -118,7 +237,10 @@ export async function GET(request: Request) {
       ids,
     );
 
-    return NextResponse.json(normalizeProducts(rows, imageRows));
+    return NextResponse.json({
+      ...responseBase,
+      items: normalizeProducts(rows, imageRows),
+    });
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: "Failed to fetch products" }, { status: 500 });
@@ -126,6 +248,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  await ensureProductSchema();
   const connection = await db.getConnection();
 
   try {
@@ -137,27 +260,26 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
 
-    const payload = parsed.data;
-    const modelNo = payload.modelNo.trim();
-
     await connection.beginTransaction();
 
-    await connection.query(
-      `INSERT IGNORE INTO ${PRODUCT_MODELS_TABLE} (model_no) VALUES (?)`,
-      [modelNo],
-    );
+    const payload = parsed.data;
+    const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
 
     const [insertResult] = await connection.query<ResultSetHeader>(
       `INSERT INTO ${PRODUCTS_TABLE} (
+        model_id,
         model_no,
+        product_type,
         quantity,
         description,
         color,
         caliber,
         in_stock
-      ) VALUES (?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        modelNo,
+        model.id,
+        model.modelNo,
+        payload.type,
         payload.quantity,
         toNullableText(payload.description),
         payload.color,

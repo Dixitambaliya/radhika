@@ -2,7 +2,7 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getImagekitClient } from "@/lib/imagekit";
-import { PRODUCT_IMAGES_TABLE } from "@/lib/products";
+import { ensureProductSchema, PRODUCT_IMAGES_TABLE } from "@/lib/products";
 
 type ProductImageContext = {
   params: Promise<{ imageId: string }>;
@@ -19,6 +19,7 @@ async function parseImageId(context: ProductImageContext): Promise<number | null
 
 export async function DELETE(_request: Request, context: ProductImageContext) {
   try {
+    await ensureProductSchema();
 
     const imageId = await parseImageId(context);
 

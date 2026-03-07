@@ -3,11 +3,12 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getImagekitClient } from "@/lib/imagekit";
 import {
+  ensureProductSchema,
   PRODUCT_IMAGES_TABLE,
-  PRODUCT_MODELS_TABLE,
   PRODUCT_SELECT_SQL,
   PRODUCTS_TABLE,
   parseProductInput,
+  resolveModelRecord,
   toNullableText,
 } from "@/lib/products";
 
@@ -17,7 +18,9 @@ type ProductRouteContext = {
 
 type ProductRow = RowDataPacket & {
   id: number;
+  modelId: number | null;
   modelNo: string;
+  type: string;
   quantity: string;
   description: string | null;
   color: string;
@@ -48,7 +51,9 @@ function normalizeProduct(
   images: ProductImageRow[],
 ): {
   id: number;
+  modelId: number | null;
   modelNo: string;
+  type: string;
   quantity: string;
   description: string | null;
   color: string;
@@ -73,6 +78,7 @@ function normalizeProduct(
 
 export async function GET(_request: Request, context: ProductRouteContext) {
   try {
+    await ensureProductSchema();
     const productId = await parseProductId(context);
 
     if (!productId) {
@@ -108,6 +114,10 @@ export async function GET(_request: Request, context: ProductRouteContext) {
 }
 
 export async function PUT(request: Request, context: ProductRouteContext) {
+  await ensureProductSchema();
+  const connection = await db.getConnection();
+  let transactionStarted = false;
+
   try {
     const productId = await parseProductId(context);
 
@@ -122,15 +132,18 @@ export async function PUT(request: Request, context: ProductRouteContext) {
       return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
 
+    await connection.beginTransaction();
+    transactionStarted = true;
+
     const payload = parsed.data;
-    const modelNo = payload.modelNo.trim();
+    const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
 
-    await db.query(`INSERT IGNORE INTO ${PRODUCT_MODELS_TABLE} (model_no) VALUES (?)`, [modelNo]);
-
-    const [updateResult] = await db.query<ResultSetHeader>(
+    const [updateResult] = await connection.query<ResultSetHeader>(
       `UPDATE ${PRODUCTS_TABLE}
        SET
+         model_id = ?,
          model_no = ?,
+         product_type = ?,
          quantity = ?,
          description = ?,
          color = ?,
@@ -138,7 +151,9 @@ export async function PUT(request: Request, context: ProductRouteContext) {
          in_stock = ?
        WHERE id = ?`,
       [
-        modelNo,
+        model.id,
+        model.modelNo,
+        payload.type,
         payload.quantity,
         toNullableText(payload.description),
         payload.color,
@@ -149,8 +164,12 @@ export async function PUT(request: Request, context: ProductRouteContext) {
     );
 
     if (updateResult.affectedRows === 0) {
+      await connection.rollback();
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
     }
+
+    await connection.commit();
+    transactionStarted = false;
 
     const [rows] = await db.query<ProductRow[]>(
       `${PRODUCT_SELECT_SQL} WHERE id = ?`,
@@ -171,13 +190,19 @@ export async function PUT(request: Request, context: ProductRouteContext) {
 
     return NextResponse.json(normalizeProduct(rows[0], imageRows));
   } catch (error) {
+    if (transactionStarted) {
+      await connection.rollback();
+    }
     console.error(error);
     return NextResponse.json({ error: "Failed to update product" }, { status: 500 });
+  } finally {
+    connection.release();
   }
 }
 
 export async function DELETE(_request: Request, context: ProductRouteContext) {
   try {
+    await ensureProductSchema();
     const productId = await parseProductId(context);
 
     if (!productId) {

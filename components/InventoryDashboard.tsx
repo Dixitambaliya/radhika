@@ -155,7 +155,7 @@ export default function InventoryDashboard() {
   const stockTabSharedClassName =
     "h-10 min-w-[140px] border font-semibold transition-colors data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35";
   const quantityTabSharedClassName =
-    "h-9 min-w-[95px] border font-semibold text-sm transition-colors data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35";
+    "h-9 min-w-[88px] border px-2 font-semibold text-xs transition-colors data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35 sm:text-sm";
 
   const availableCalibers = useMemo(() => {
     const values = new Set<string>();
@@ -164,6 +164,16 @@ export default function InventoryDashboard() {
     }
     return Array.from(values).sort((left, right) => left.localeCompare(right));
   }, [products]);
+
+  const caliberFilterHint = useMemo(() => {
+    if (!availableCalibers.length) {
+      return undefined;
+    }
+
+    const preview = availableCalibers.slice(0, 4).join(", ");
+    const remainingCount = availableCalibers.length - 4;
+
+  }, [availableCalibers]);
 
   const paginationRangeLabel = useMemo(() => {
     if (!pagination.totalItems) {
@@ -528,12 +538,14 @@ export default function InventoryDashboard() {
       <Card className={`${surfaceCardClassName} border border-slate-200/80 from-slate-50 to-slate-100/45`}>
         <CardHeader className="pb-1">
           <form
-            className="grid w-full items-end gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 xl:grid-cols-[minmax(240px,1.3fr)_minmax(180px,0.9fr)_minmax(180px,0.9fr)_minmax(280px,1.2fr)_minmax(160px,0.8fr)_100px_100px]"
             onSubmit={submitFilters}
+            className="grid w-full grid-cols-1 gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3
+  md:grid-cols-2 xl:grid-cols-3"
           >
+            {/* SEARCH */}
             <Input
               variant="flat"
-              label="quantity / Model Search"
+              label="Search"
               placeholder="Search products..."
               value={query}
               onChange={(event) => {
@@ -542,10 +554,13 @@ export default function InventoryDashboard() {
               }}
               classNames={filterFieldClassNames}
             />
+
+            {/* TYPE */}
             <div className="rounded-xl border border-slate-200/80 bg-white/85 p-2">
               <label className="px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                Type Filter
+                Type
               </label>
+
               <select
                 value={typeFilter}
                 onChange={(event) => {
@@ -555,6 +570,7 @@ export default function InventoryDashboard() {
                 className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-sky-400"
               >
                 <option value="">All Types</option>
+
                 {typeOptions.map((entry) => (
                   <option key={entry.type} value={entry.type}>
                     {entry.type}
@@ -562,26 +578,43 @@ export default function InventoryDashboard() {
                 ))}
               </select>
             </div>
+
+            {/* CALIBER */}
             <Input
               variant="flat"
-              label="Caliber Filter"
+              label="Caliber"
               placeholder="e.g. 3135"
               value={caliberFilter}
               onChange={(event) => {
                 setCaliberFilter(event.target.value);
                 setCurrentPage(1);
               }}
-              description={
-                availableCalibers.length
-                  ? `Available: ${availableCalibers.join(", ")}`
-                  : undefined
-              }
+              description={caliberFilterHint}
               classNames={filterFieldClassNames}
             />
-            <div className="w-full space-y-1 rounded-xl border border-slate-200/80 bg-white/85 p-2">
+
+            {/* QUANTITY AMOUNT */}
+            <Input
+              variant="flat"
+              type="number"
+              min={0}
+              step="1"
+              label="Quantity Amount"
+              placeholder="e.g. 50"
+              value={quantityFilterValue}
+              onChange={(event) => {
+                setQuantityFilterValue(event.target.value);
+                setCurrentPage(1);
+              }}
+              classNames={filterFieldClassNames}
+            />
+
+            {/* QUANTITY CONDITION */}
+            <div className="space-y-1 rounded-xl border border-slate-200/80 bg-white/85 p-2">
               <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
                 Quantity Condition
               </p>
+
               <Tabs
                 selectedKey={quantityCompare}
                 onSelectionChange={(key) => {
@@ -597,57 +630,41 @@ export default function InventoryDashboard() {
                 <Tab
                   key="none"
                   title="Any"
-                  className={`${quantityTabSharedClassName} border-slate-300 bg-white text-slate-700 data-[hover-unselected=true]:bg-slate-100 data-[selected=true]:border-slate-500 data-[selected=true]:bg-slate-200/70 data-[selected=true]:text-slate-900`}
+                  className={`${quantityTabSharedClassName} border-slate-300 bg-white text-slate-700`}
                 />
+
                 <Tab
                   key="lt"
                   title="Less Than"
-                  className={`${quantityTabSharedClassName} border-sky-300 bg-sky-50/40 text-sky-700 data-[hover-unselected=true]:bg-sky-100/60 data-[selected=true]:border-sky-500 data-[selected=true]:bg-sky-200/70 data-[selected=true]:text-sky-900`}
+                  className={`${quantityTabSharedClassName} border-sky-300 bg-sky-50/40 text-sky-700`}
                 />
+
                 <Tab
                   key="gt"
                   title="Greater Than"
-                  className={`${quantityTabSharedClassName} border-emerald-300 bg-emerald-50/35 text-emerald-700 data-[hover-unselected=true]:bg-emerald-100/60 data-[selected=true]:border-emerald-500 data-[selected=true]:bg-emerald-200/70 data-[selected=true]:text-emerald-900`}
+                  className={`${quantityTabSharedClassName} border-emerald-300 bg-emerald-50/35 text-emerald-700`}
                 />
               </Tabs>
             </div>
-            <Input
-              variant="flat"
-              type="number"
-              min={0}
-              step="1"
-              label="Quantity Amount"
-              placeholder="e.g. 50"
-              value={quantityFilterValue}
-              onChange={(event) => {
-                setQuantityFilterValue(event.target.value);
-                setCurrentPage(1);
-              }}
-              classNames={filterFieldClassNames}
-            />
-            <Button
-              type="submit"
-              color="primary"
-              className="h-12 w-auto min-w-[92px] justify-self-start px-4 font-semibold shadow-sm"
-              isDisabled={loading}
-            >
-              Apply
-            </Button>
-            <Button
-              variant="flat"
-              className="h-12 w-full bg-slate-200/70 font-semibold"
-              onClick={() => {
-                setQuery("");
-                setTypeFilter("");
-                setCaliberFilter("");
-                setInStockFilter("all");
-                setQuantityCompare("none");
-                setQuantityFilterValue("");
-                setCurrentPage(1);
-              }}
-            >
-              Reset
-            </Button>
+
+            {/* RESET */}
+            <div className="flex items-end">
+              <Button
+                variant="flat"
+                className="h-11 w-full bg-slate-200/70 font-semibold"
+                onClick={() => {
+                  setQuery("");
+                  setTypeFilter("");
+                  setCaliberFilter("");
+                  setInStockFilter("all");
+                  setQuantityCompare("none");
+                  setQuantityFilterValue("");
+                  setCurrentPage(1);
+                }}
+              >
+                Reset Filters
+              </Button>
+            </div>
           </form>
         </CardHeader>
         <CardBody className="space-y-4 pt-3">

@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getImagekitClient } from "@/lib/imagekit";
 import {
+  resolveCaliberRecord,
+  resolveColorRecord,
   ensureProductSchema,
   PRODUCT_IMAGES_TABLE,
   PRODUCT_SELECT_SQL,
@@ -20,6 +22,8 @@ type ProductRow = RowDataPacket & {
   id: number;
   modelId: number | null;
   modelNo: string;
+  colorId: number | null;
+  caliberId: number | null;
   type: string;
   quantity: string;
   description: string | null;
@@ -53,6 +57,8 @@ function normalizeProduct(
   id: number;
   modelId: number | null;
   modelNo: string;
+  colorId: number | null;
+  caliberId: number | null;
   type: string;
   quantity: string;
   description: string | null;
@@ -86,7 +92,7 @@ export async function GET(_request: Request, context: ProductRouteContext) {
     }
 
     const [rows] = await db.query<ProductRow[]>(
-      `${PRODUCT_SELECT_SQL} WHERE id = ?`,
+      `${PRODUCT_SELECT_SQL} WHERE p.id = ?`,
       [productId],
     );
 
@@ -137,27 +143,33 @@ export async function PUT(request: Request, context: ProductRouteContext) {
 
     const payload = parsed.data;
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
+    const color = await resolveColorRecord(connection, payload.color, payload.colorId);
+    const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
 
     const [updateResult] = await connection.query<ResultSetHeader>(
       `UPDATE ${PRODUCTS_TABLE}
        SET
          model_id = ?,
          model_no = ?,
+         color_id = ?,
+         color = ?,
+         caliber_id = ?,
+         caliber = ?,
          product_type = ?,
          quantity = ?,
          description = ?,
-         color = ?,
-         caliber = ?,
          in_stock = ?
        WHERE id = ?`,
       [
         model.id,
         model.modelNo,
+        color.id,
+        color.colorName,
+        caliber.id,
+        caliber.caliberName,
         payload.type,
         payload.quantity,
         toNullableText(payload.description),
-        payload.color,
-        payload.caliber,
         payload.inStock ? 1 : 0,
         productId,
       ],
@@ -172,7 +184,7 @@ export async function PUT(request: Request, context: ProductRouteContext) {
     transactionStarted = false;
 
     const [rows] = await db.query<ProductRow[]>(
-      `${PRODUCT_SELECT_SQL} WHERE id = ?`,
+      `${PRODUCT_SELECT_SQL} WHERE p.id = ?`,
       [productId],
     );
 

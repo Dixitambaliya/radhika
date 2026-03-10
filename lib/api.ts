@@ -16,6 +16,8 @@ export interface Product {
   id: number;
   modelId: number | null;
   modelNo: string;
+  colorId: number | null;
+  caliberId: number | null;
   type: string;
   quantity: string;
   description: string | null;
@@ -30,6 +32,8 @@ export interface Product {
 export interface ProductPayload {
   modelId: number | null;
   modelNo: string;
+  colorId: number | null;
+  caliberId: number | null;
   type: string;
   quantity: string;
   description: string;
@@ -42,6 +46,7 @@ export interface ProductPayload {
 export interface ProductFilters {
   q?: string;
   type?: string;
+  color?: string;
   caliber?: string;
   inStock?: InStockFilter;
   quantityCompare?: QuantityCompareFilter;
@@ -82,6 +87,32 @@ export interface ModelCreateResponse {
   created: boolean;
 }
 
+export interface ProductColor {
+  id: number;
+  colorName: string;
+  productCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProductCaliber {
+  id: number;
+  caliberName: string;
+  productCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ColorCreateResponse {
+  color: Pick<ProductColor, "id" | "colorName">;
+  created: boolean;
+}
+
+export interface CaliberCreateResponse {
+  caliber: Pick<ProductCaliber, "id" | "caliberName">;
+  created: boolean;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -111,6 +142,10 @@ export async function getProducts(filters: ProductFilters): Promise<PaginatedPro
 
   if (filters.type?.trim()) {
     params.set("type", filters.type.trim());
+  }
+
+  if (filters.color?.trim()) {
+    params.set("color", filters.color.trim());
   }
 
   if (filters.caliber?.trim()) {
@@ -185,6 +220,72 @@ export async function updateModelNumber(modelId: number, modelNo: string): Promi
 
 export async function deleteModelNumber(modelId: number): Promise<void> {
   await requestJson<{ message: string }>(`/api/products/models/${modelId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getColors(query = ""): Promise<ProductColor[]> {
+  const params = new URLSearchParams();
+  if (query.trim()) {
+    params.set("q", query.trim());
+  }
+
+  const suffix = params.toString();
+  return requestJson<ProductColor[]>(`/api/products/colors${suffix ? `?${suffix}` : ""}`);
+}
+
+export async function createColorName(colorName: string): Promise<ColorCreateResponse> {
+  return requestJson<ColorCreateResponse>("/api/products/colors", {
+    method: "POST",
+    body: JSON.stringify({ colorName }),
+  });
+}
+
+export async function updateColorName(
+  colorId: number,
+  colorName: string,
+): Promise<Pick<ProductColor, "id" | "colorName">> {
+  return requestJson<Pick<ProductColor, "id" | "colorName">>(`/api/products/colors/${colorId}`, {
+    method: "PUT",
+    body: JSON.stringify({ colorName }),
+  });
+}
+
+export async function deleteColorName(colorId: number): Promise<void> {
+  await requestJson<{ message: string }>(`/api/products/colors/${colorId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getCalibers(query = ""): Promise<ProductCaliber[]> {
+  const params = new URLSearchParams();
+  if (query.trim()) {
+    params.set("q", query.trim());
+  }
+
+  const suffix = params.toString();
+  return requestJson<ProductCaliber[]>(`/api/products/calibers${suffix ? `?${suffix}` : ""}`);
+}
+
+export async function createCaliberName(caliberName: string): Promise<CaliberCreateResponse> {
+  return requestJson<CaliberCreateResponse>("/api/products/calibers", {
+    method: "POST",
+    body: JSON.stringify({ caliberName }),
+  });
+}
+
+export async function updateCaliberName(
+  caliberId: number,
+  caliberName: string,
+): Promise<Pick<ProductCaliber, "id" | "caliberName">> {
+  return requestJson<Pick<ProductCaliber, "id" | "caliberName">>(`/api/products/calibers/${caliberId}`, {
+    method: "PUT",
+    body: JSON.stringify({ caliberName }),
+  });
+}
+
+export async function deleteCaliberName(caliberId: number): Promise<void> {
+  await requestJson<{ message: string }>(`/api/products/calibers/${caliberId}`, {
     method: "DELETE",
   });
 }

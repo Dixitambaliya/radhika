@@ -2,6 +2,8 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import {
+  resolveCaliberRecord,
+  resolveColorRecord,
   ensureProductSchema,
   PRODUCT_IMAGES_TABLE,
   PRODUCT_SELECT_SQL,
@@ -15,6 +17,8 @@ type ProductRow = RowDataPacket & {
   id: number;
   modelId: number | null;
   modelNo: string;
+  colorId: number | null;
+  caliberId: number | null;
   type: string;
   quantity: string;
   description: string | null;
@@ -112,6 +116,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const q = searchParams.get("q")?.trim() ?? "";
     const type = searchParams.get("type")?.trim() ?? "";
+    const color = searchParams.get("color")?.trim() ?? "";
     const caliber = searchParams.get("caliber")?.trim() ?? "";
     const inStock = searchParams.get("inStock")?.trim() ?? "all";
     const quantityCompareRaw = searchParams.get("quantityCompare")?.trim().toLowerCase() ?? "";
@@ -158,37 +163,43 @@ export async function GET(request: Request) {
 
     if (q) {
       const token = `%${q}%`;
-      whereSql += " AND (quantity LIKE ? OR model_no LIKE ? OR product_type LIKE ?)";
-      filterParams.push(token, token, token);
+      whereSql +=
+        " AND (p.quantity LIKE ? OR p.model_no LIKE ? OR p.product_type LIKE ? OR p.color LIKE ? OR p.caliber LIKE ?)";
+      filterParams.push(token, token, token, token, token);
     }
 
     if (type) {
-      whereSql += " AND product_type = ?";
+      whereSql += " AND p.product_type = ?";
       filterParams.push(type);
     }
 
+    if (color) {
+      whereSql += " AND p.color = ?";
+      filterParams.push(color);
+    }
+
     if (caliber) {
-      whereSql += " AND caliber = ?";
+      whereSql += " AND p.caliber = ?";
       filterParams.push(caliber);
     }
 
     if (inStock === "true") {
-      whereSql += " AND in_stock = 1";
+      whereSql += " AND p.in_stock = 1";
     } else if (inStock === "false") {
-      whereSql += " AND in_stock = 0";
+      whereSql += " AND p.in_stock = 0";
     }
 
     if (quantityCompare && quantityValue !== null) {
       whereSql +=
         quantityCompare === "lt"
-          ? " AND quantity REGEXP ? AND CAST(quantity AS DECIMAL(20,4)) < ?"
-          : " AND quantity REGEXP ? AND CAST(quantity AS DECIMAL(20,4)) > ?";
+          ? " AND p.quantity REGEXP ? AND CAST(p.quantity AS DECIMAL(20,4)) < ?"
+          : " AND p.quantity REGEXP ? AND CAST(p.quantity AS DECIMAL(20,4)) > ?";
       filterParams.push(NUMERIC_QUANTITY_REGEX, quantityValue);
     }
 
     const [countRows] = await db.query<ProductCountRow[]>(
       `SELECT COUNT(*) AS totalItems
-       FROM ${PRODUCTS_TABLE}${whereSql}`,
+       FROM ${PRODUCTS_TABLE} p${whereSql}`,
       filterParams,
     );
 
@@ -200,7 +211,7 @@ export async function GET(request: Request) {
     const queryParams: Array<string | number> = [...filterParams, pageSize, offset];
     const [rows] = await db.query<ProductRow[]>(
       `${PRODUCT_SELECT_SQL}${whereSql}
-       ORDER BY updated_at DESC, id DESC
+       ORDER BY p.updated_at DESC, p.id DESC
        LIMIT ? OFFSET ?`,
       queryParams,
     );
@@ -264,26 +275,32 @@ export async function POST(request: Request) {
 
     const payload = parsed.data;
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
+    const color = await resolveColorRecord(connection, payload.color, payload.colorId);
+    const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
 
     const [insertResult] = await connection.query<ResultSetHeader>(
       `INSERT INTO ${PRODUCTS_TABLE} (
         model_id,
         model_no,
+        color_id,
+        color,
+        caliber_id,
+        caliber,
         product_type,
         quantity,
         description,
-        color,
-        caliber,
         in_stock
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         model.id,
         model.modelNo,
+        color.id,
+        color.colorName,
+        caliber.id,
+        caliber.caliberName,
         payload.type,
         payload.quantity,
         toNullableText(payload.description),
-        payload.color,
-        payload.caliber,
         payload.inStock ? 1 : 0,
       ],
     );
@@ -302,7 +319,7 @@ export async function POST(request: Request) {
     await connection.commit();
 
     const [productRows] = await db.query<ProductRow[]>(
-      `${PRODUCT_SELECT_SQL} WHERE id = ?`,
+      `${PRODUCT_SELECT_SQL} WHERE p.id = ?`,
       [insertResult.insertId],
     );
 

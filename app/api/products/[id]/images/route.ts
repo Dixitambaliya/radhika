@@ -1,7 +1,8 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { ensureProductSchema, PRODUCT_IMAGES_TABLE, PRODUCTS_TABLE } from "@/lib/products";
+import { ensureInventorySchema, INVENTORY_IMAGES_TABLE } from "@/lib/inventory";
+import { PRODUCTS_TABLE } from "@/lib/products";
 
 type ProductImagesContext = {
   params: Promise<{ id: string }>;
@@ -10,7 +11,6 @@ type ProductImagesContext = {
 type ProductImageRow = RowDataPacket & {
   id: number;
   imageUrl: string;
-  fileId: string;
 };
 
 async function parseProductId(context: ProductImagesContext): Promise<number | null> {
@@ -24,7 +24,7 @@ async function parseProductId(context: ProductImagesContext): Promise<number | n
 
 export async function GET(_request: Request, context: ProductImagesContext) {
   try {
-    await ensureProductSchema();
+    await ensureInventorySchema();
     const productId = await parseProductId(context);
 
     if (!productId) {
@@ -34,15 +34,19 @@ export async function GET(_request: Request, context: ProductImagesContext) {
     const [rows] = await db.query<ProductImageRow[]>(
       `SELECT
           id,
-          image_url AS imageUrl,
-          imagekit_file_id AS fileId
-       FROM ${PRODUCT_IMAGES_TABLE}
+          image_url AS imageUrl
+       FROM ${INVENTORY_IMAGES_TABLE}
        WHERE product_id = ?
        ORDER BY id DESC`,
       [productId],
     );
 
-    return NextResponse.json(rows);
+    return NextResponse.json(
+      rows.map((row) => ({
+        ...row,
+        fileId: String(row.id),
+      })),
+    );
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: "Failed to fetch product images" }, { status: 500 });
@@ -51,15 +55,17 @@ export async function GET(_request: Request, context: ProductImagesContext) {
 
 export async function POST(request: Request, context: ProductImagesContext) {
   try {
-    await ensureProductSchema();
+    await ensureInventorySchema();
     const productId = await parseProductId(context);
 
     if (!productId) {
       return NextResponse.json({ error: "Invalid product id" }, { status: 400 });
     }
 
-    const [productRows] = await db.query<Array<RowDataPacket & { id: number }>>(
-      `SELECT id FROM ${PRODUCTS_TABLE} WHERE id = ?`,
+    const [productRows] = await db.query<Array<RowDataPacket & { id: number; modelNo: string }>>(
+      `SELECT id, model_no AS modelNo
+       FROM ${PRODUCTS_TABLE}
+       WHERE id = ?`,
       [productId],
     );
 
@@ -69,35 +75,39 @@ export async function POST(request: Request, context: ProductImagesContext) {
 
     const body = (await request.json()) as {
       imageUrl?: string;
-      fileId?: string;
     };
 
     const imageUrl = String(body.imageUrl ?? "").trim();
-    const fileId = String(body.fileId ?? "").trim();
 
-    if (!imageUrl || !fileId) {
-      return NextResponse.json({ error: "imageUrl and fileId are required" }, { status: 400 });
+    if (!imageUrl) {
+      return NextResponse.json({ error: "imageUrl is required" }, { status: 400 });
     }
 
     const [insertResult] = await db.query<ResultSetHeader>(
-      `INSERT INTO ${PRODUCT_IMAGES_TABLE} (product_id, image_url, imagekit_file_id)
+      `INSERT INTO ${INVENTORY_IMAGES_TABLE} (product_id, model_no, image_url)
        VALUES (?, ?, ?)`,
-      [productId, imageUrl, fileId],
+      [productId, productRows[0].modelNo, imageUrl],
     );
 
     const [rows] = await db.query<ProductImageRow[]>(
       `SELECT
           id,
-          image_url AS imageUrl,
-          imagekit_file_id AS fileId
-       FROM ${PRODUCT_IMAGES_TABLE}
+          image_url AS imageUrl
+       FROM ${INVENTORY_IMAGES_TABLE}
        WHERE id = ?`,
       [insertResult.insertId],
     );
 
-    return NextResponse.json(rows[0], { status: 201 });
+    return NextResponse.json(
+      {
+        ...rows[0],
+        fileId: String(rows[0].id),
+      },
+      { status: 201 },
+    );
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: "Failed to add image" }, { status: 500 });
   }
 }
+

@@ -1,5 +1,6 @@
 export type InStockFilter = "all" | "true" | "false";
 export type QuantityCompareFilter = "lt" | "gt";
+export type LookupDataset = "models" | "colors" | "calibers";
 
 export interface ProductImage {
   id: number;
@@ -113,24 +114,101 @@ export interface CaliberCreateResponse {
   created: boolean;
 }
 
+export interface LookupDatasetItem {
+  id: number;
+  label: string;
+  productCount: number;
+}
+
+export interface NotePayload {
+  modelNumber: string;
+  description: string;
+}
+
+export interface Note {
+  id: number;
+  modelNumber: string;
+  description: string;
+  createdAt: string;
+}
+
+export interface NoteFilters {
+  page?: number;
+  pageSize?: number;
+}
+
+export interface PaginatedNotesResponse {
+  items: Note[];
+  pagination: PaginationMeta;
+}
+
+function isFormData(body: RequestInit["body"]): body is FormData {
+  return typeof FormData !== "undefined" && body instanceof FormData;
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const body = init?.body;
+  const hasFormDataBody = isFormData(body);
+
+  if (!hasFormDataBody && body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
   const response = await fetch(path, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
 
-  const data = await response.json();
+  const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    const message =
-      typeof data?.error === "string" ? data.error : "Request failed";
+    const message = typeof data?.error === "string" ? data.error : "Request failed";
     throw new Error(message);
   }
 
   return data as T;
+}
+
+function buildInventoryFormData(payload: ProductPayload, imageFiles: File[]): FormData {
+  const formData = new FormData();
+  formData.set("modelId", payload.modelId ? String(payload.modelId) : "");
+  formData.set("modelNo", payload.modelNo ?? "");
+  formData.set("colorId", payload.colorId ? String(payload.colorId) : "");
+  formData.set("color", payload.color ?? "");
+  formData.set("caliberId", payload.caliberId ? String(payload.caliberId) : "");
+  formData.set("caliber", payload.caliber ?? "");
+  formData.set("type", payload.type ?? "");
+  formData.set("quantity", payload.quantity ?? "");
+  formData.set("description", payload.description ?? "");
+  formData.set("inStock", payload.inStock ? "true" : "false");
+  formData.set(
+    "existingImageUrls",
+    JSON.stringify(payload.images.map((image) => image.imageUrl)),
+  );
+
+  for (const file of imageFiles) {
+    formData.append("images", file);
+  }
+
+  return formData;
+}
+
+function normalizeProductImage(image: Partial<ProductImage> & { id?: number; imageUrl?: string }): ProductImage {
+  const imageId = Number(image.id ?? 0);
+  const fileId = String((image.fileId ?? imageId) || "");
+  return {
+    id: imageId,
+    imageUrl: String(image.imageUrl ?? ""),
+    fileId,
+  };
+}
+
+function normalizeProduct(product: Product): Product {
+  return {
+    ...product,
+    images: Array.isArray(product.images) ? product.images.map((image) => normalizeProductImage(image)) : [],
+  };
 }
 
 export async function getProducts(filters: ProductFilters): Promise<PaginatedProductsResponse> {
@@ -173,7 +251,11 @@ export async function getProducts(filters: ProductFilters): Promise<PaginatedPro
   }
 
   const query = params.toString();
-  return requestJson<PaginatedProductsResponse>(`/api/products${query ? `?${query}` : ""}`);
+  const response = await requestJson<PaginatedProductsResponse>(`/api/inventory${query ? `?${query}` : ""}`);
+  return {
+    ...response,
+    items: response.items.map((item) => normalizeProduct(item)),
+  };
 }
 
 export async function getModels(query = "", typeFilter = ""): Promise<ProductModel[]> {
@@ -189,8 +271,12 @@ export async function getModels(query = "", typeFilter = ""): Promise<ProductMod
   return requestJson<ProductModel[]>(`/api/products/models${suffix ? `?${suffix}` : ""}`);
 }
 
+export async function getInventoryModels(): Promise<Array<{ id: number; modelNo: string }>> {
+  return requestJson<Array<{ id: number; modelNo: string }>>("/api/inventory/models");
+}
+
 export async function getModelNumbers(): Promise<string[]> {
-  const models = await getModels();
+  const models = await getInventoryModels();
   return models.map((model) => model.modelNo);
 }
 
@@ -291,25 +377,30 @@ export async function deleteCaliberName(caliberId: number): Promise<void> {
 }
 
 export async function getProductById(id: number): Promise<Product> {
-  return requestJson<Product>(`/api/products/${id}`);
+  const response = await requestJson<Product>(`/api/inventory/${id}`);
+  return normalizeProduct(response);
 }
 
-export async function createProduct(payload: ProductPayload): Promise<Product> {
-  return requestJson<Product>("/api/products", {
+export async function createProduct(payload: ProductPayload, imageFiles: File[] = []): Promise<Product> {
+  const formData = buildInventoryFormData(payload, imageFiles);
+  const response = await requestJson<Product>("/api/inventory", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: formData,
   });
+  return normalizeProduct(response);
 }
 
-export async function updateProduct(id: number, payload: ProductPayload): Promise<Product> {
-  return requestJson<Product>(`/api/products/${id}`, {
+export async function updateProduct(id: number, payload: ProductPayload, imageFiles: File[] = []): Promise<Product> {
+  const formData = buildInventoryFormData(payload, imageFiles);
+  const response = await requestJson<Product>(`/api/inventory/${id}`, {
     method: "PUT",
-    body: JSON.stringify(payload),
+    body: formData,
   });
+  return normalizeProduct(response);
 }
 
 export async function deleteProduct(id: number): Promise<void> {
-  await requestJson<{ message: string }>(`/api/products/${id}`, {
+  await requestJson<{ message: string }>(`/api/inventory/${id}`, {
     method: "DELETE",
   });
 }
@@ -318,14 +409,76 @@ export async function addProductImage(
   productId: number,
   image: UploadedImage,
 ): Promise<ProductImage> {
-  return requestJson<ProductImage>(`/api/products/${productId}/images`, {
+  const response = await requestJson<ProductImage>(`/api/products/${productId}/images`, {
     method: "POST",
-    body: JSON.stringify(image),
+    body: JSON.stringify({
+      imageUrl: image.imageUrl,
+      fileId: image.fileId,
+    }),
   });
+  return normalizeProductImage(response);
 }
 
 export async function deleteProductImage(imageId: number): Promise<void> {
   await requestJson<{ message: string }>(`/api/product-images/${imageId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getLookupDataset(
+  dataset: LookupDataset,
+  signal?: AbortSignal,
+): Promise<LookupDatasetItem[]> {
+  return requestJson<LookupDatasetItem[]>(`/api/lookups/${dataset}`, { signal });
+}
+
+export async function login(username: string, password: string): Promise<{ success: true }> {
+  return requestJson<{ success: true }>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function createNote(payload: NotePayload): Promise<{
+  id: number;
+  modelNumber: string;
+  description: string;
+  createdAt: string;
+}> {
+  return requestJson("/api/notes", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getNotes(filters: NoteFilters = {}): Promise<PaginatedNotesResponse> {
+  const params = new URLSearchParams();
+
+  if (typeof filters.page === "number" && Number.isInteger(filters.page) && filters.page > 0) {
+    params.set("page", String(filters.page));
+  }
+
+  if (
+    typeof filters.pageSize === "number" &&
+    Number.isInteger(filters.pageSize) &&
+    filters.pageSize > 0
+  ) {
+    params.set("pageSize", String(filters.pageSize));
+  }
+
+  const suffix = params.toString();
+  return requestJson<PaginatedNotesResponse>(`/api/notes${suffix ? `?${suffix}` : ""}`);
+}
+
+export async function updateNote(noteId: number, payload: NotePayload): Promise<Note> {
+  return requestJson<Note>(`/api/notes/${noteId}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteNote(noteId: number): Promise<void> {
+  await requestJson<{ message: string }>(`/api/notes/${noteId}`, {
     method: "DELETE",
   });
 }

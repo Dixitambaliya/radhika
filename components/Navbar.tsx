@@ -6,13 +6,18 @@ import { usePathname } from "next/navigation";
 import { surfaceCardClassName } from "@/lib/ui-classes";
 
 const navLinks = [
-  { href: "/", label: "Home" },
+  { href: "/dashboard", label: "Dashboard" },
   { href: "/products/new", label: "Add Product" },
   { href: "/inventory", label: "Inventory" },
+  { href: "/notes", label: "Notes" },
 ];
 
 export default function AppNavbar() {
   const pathname = usePathname();
+
+  if (pathname === "/login") {
+    return null;
+  }
 
   return (
     <>

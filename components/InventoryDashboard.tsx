@@ -25,9 +25,7 @@ import {
   Tabs,
   Textarea,
 } from "@heroui/react";
-import { IKContext, IKUpload } from "imagekitio-react";
 import {
-  addProductImage,
   createCaliberName,
   createColorName,
   createModelNumber,
@@ -35,7 +33,6 @@ import {
   deleteColorName,
   deleteModelNumber,
   deleteProduct,
-  deleteProductImage,
   getModels,
   getCalibers,
   getColors,
@@ -59,11 +56,6 @@ import {
 } from "@/lib/api";
 import { appToast } from "@/lib/toast";
 import { statusStripClassName, surfaceCardClassName } from "@/lib/ui-classes";
-
-type ImageKitUploadResponse = {
-  fileId: string;
-  url: string;
-};
 
 const EMPTY_EDIT_FORM: ProductPayload = {
   modelId: null,
@@ -134,6 +126,81 @@ function sortCalibers(rows: ProductCaliber[]): ProductCaliber[] {
   return [...rows].sort((left, right) => left.caliberName.localeCompare(right.caliberName));
 }
 
+function getPendingFileKey(file: File): string {
+  return `${file.name}-${file.size}-${file.lastModified}`;
+}
+
+function DownloadIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className="h-4 w-4" aria-hidden="true">
+      <path
+        d="M12 3v12m0 0 4-4m-4 4-4-4M5 20h14"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+type FileSystemWritableFileStreamLike = {
+  write: (data: Blob) => Promise<void>;
+  close: () => Promise<void>;
+};
+
+type FileSystemFileHandleLike = {
+  createWritable: () => Promise<FileSystemWritableFileStreamLike>;
+};
+
+type FileSystemDirectoryHandleLike = {
+  getFileHandle: (name: string, options: { create: boolean }) => Promise<FileSystemFileHandleLike>;
+};
+
+type FilePickerAcceptTypeLike = {
+  description?: string;
+  accept: Record<string, string[]>;
+};
+
+type SaveFilePickerOptionsLike = {
+  suggestedName?: string;
+  types?: FilePickerAcceptTypeLike[];
+  excludeAcceptAllOption?: boolean;
+};
+
+type WindowWithDirectoryPicker = Window & {
+  showDirectoryPicker?: () => Promise<FileSystemDirectoryHandleLike>;
+  showSaveFilePicker?: (
+    options?: SaveFilePickerOptionsLike,
+  ) => Promise<FileSystemFileHandleLike>;
+};
+
+function sanitizeFileNamePart(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+function inferFileExtension(url: string, mimeType: string): string {
+  const path = url.split("?")[0] ?? "";
+  const fileName = path.split("/").pop() ?? "";
+  const extension = fileName.includes(".") ? fileName.split(".").pop()?.toLowerCase() ?? "" : "";
+  if (extension && extension.length <= 5) {
+    return extension;
+  }
+
+  if (mimeType.includes("png")) {
+    return "png";
+  }
+  if (mimeType.includes("webp")) {
+    return "webp";
+  }
+  return "jpg";
+}
+
 export default function InventoryDashboard() {
   const [products, setProducts] = useState<Product[]>([]);
   const [query, setQuery] = useState("");
@@ -156,17 +223,17 @@ export default function InventoryDashboard() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingImages, setEditingImages] = useState<ProductImage[]>([]);
   const [editForm, setEditForm] = useState<ProductPayload>(EMPTY_EDIT_FORM);
+  const [pendingEditFiles, setPendingEditFiles] = useState<File[]>([]);
   const [loadingEditDetails, setLoadingEditDetails] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
-  const [isImageModalOpen, setIsImageModalOpen] = useState(false);
-  const [uploadingImage, setUploadingImage] = useState(false);
-  const [addingImageManually, setAddingImageManually] = useState(false);
-  const [deletingImageId, setDeletingImageId] = useState<number | null>(null);
-  const [manualImageUrl, setManualImageUrl] = useState("");
-  const [manualFileId, setManualFileId] = useState("");
 
   const [deleteCandidate, setDeleteCandidate] = useState<Product | null>(null);
   const [deletingProduct, setDeletingProduct] = useState(false);
+  const [previewCandidate, setPreviewCandidate] = useState<Product | null>(null);
+  const [previewImageIndex, setPreviewImageIndex] = useState(0);
+  const [downloadCandidate, setDownloadCandidate] = useState<Product | null>(null);
+  const [selectedDownloadImageIds, setSelectedDownloadImageIds] = useState<number[]>([]);
+  const [downloadingImages, setDownloadingImages] = useState(false);
   const editRequestRef = useRef(0);
 
   const [lookupTab, setLookupTab] = useState<"models" | "colors" | "calibers">("models");
@@ -197,17 +264,6 @@ export default function InventoryDashboard() {
   const [editingCaliberName, setEditingCaliberName] = useState("");
   const [savingCaliberId, setSavingCaliberId] = useState<number | null>(null);
   const [deletingCaliberId, setDeletingCaliberId] = useState<number | null>(null);
-
-  const imagekitPublicKey = process.env.NEXT_PUBLIC_IMAGEKIT_PUBLIC_KEY ?? "";
-  const imagekitUrlEndpoint = process.env.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT ?? "";
-  const isImagekitConfigured = Boolean(imagekitPublicKey && imagekitUrlEndpoint);
-
-  const imageUploadHelperText = useMemo(() => {
-    if (isImagekitConfigured) {
-      return "Upload to ImageKit or add image URL/fileId manually.";
-    }
-    return "ImageKit env vars are missing. Use manual image URL + fileId entry.";
-  }, [isImagekitConfigured]);
 
   const filterFieldClassNames = {
     inputWrapper:
@@ -276,15 +332,23 @@ export default function InventoryDashboard() {
     }
   }, [caliberFilter, colorFilter, currentPage, inStockFilter, query, quantityCompare, quantityFilterValue, typeFilter]);
 
-  const authenticator = useCallback(async () => {
-    const response = await fetch("/api/imagekit/auth");
+  const pendingEditPreviews = useMemo(
+    () =>
+      pendingEditFiles.map((file) => ({
+        key: getPendingFileKey(file),
+        file,
+        previewUrl: URL.createObjectURL(file),
+      })),
+    [pendingEditFiles],
+  );
 
-    if (!response.ok) {
-      throw new Error("Image upload auth failed");
-    }
-
-    return response.json();
-  }, []);
+  useEffect(() => {
+    return () => {
+      for (const preview of pendingEditPreviews) {
+        URL.revokeObjectURL(preview.previewUrl);
+      }
+    };
+  }, [pendingEditPreviews]);
 
   useEffect(() => {
     loadProducts().catch((effectError) => {
@@ -298,6 +362,7 @@ export default function InventoryDashboard() {
     setEditingProduct(product);
     setEditingImages(product.images);
     setEditForm(toEditForm(product));
+    setPendingEditFiles([]);
     setLoadingEditDetails(true);
     setError(null);
 
@@ -334,14 +399,9 @@ export default function InventoryDashboard() {
     setEditingProduct(null);
     setEditingImages([]);
     setEditForm(EMPTY_EDIT_FORM);
+    setPendingEditFiles([]);
     setLoadingEditDetails(false);
     setSavingEdit(false);
-    setIsImageModalOpen(false);
-    setUploadingImage(false);
-    setAddingImageManually(false);
-    setDeletingImageId(null);
-    setManualImageUrl("");
-    setManualFileId("");
   }
 
   function updateEditField<K extends keyof ProductPayload>(field: K, value: ProductPayload[K]) {
@@ -388,7 +448,7 @@ export default function InventoryDashboard() {
     setNotice(null);
 
     try {
-      await updateProduct(editingId, editForm);
+      await updateProduct(editingId, editForm, pendingEditFiles);
       setNotice("Product updated.");
       appToast("success", {
         title: "Product updated",
@@ -452,106 +512,232 @@ export default function InventoryDashboard() {
     }
   }
 
-  function openImageModal() {
-    if (!editingId) {
+  function handleEditFileSelection(files: FileList | null) {
+    if (!files?.length) {
       return;
     }
-    setIsImageModalOpen(true);
+
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    const existingKeys = new Set(pendingEditFiles.map(getPendingFileKey));
+    const nextFiles = [...pendingEditFiles];
+
+    for (const file of Array.from(files)) {
+      if (!allowedTypes.has(file.type)) {
+        appToast("warning", {
+          title: "Invalid image type",
+          description: `${file.name} must be jpg, png, or webp.`,
+        });
+        continue;
+      }
+
+      if (file.size > 5 * 1024 * 1024) {
+        appToast("warning", {
+          title: "Image too large",
+          description: `${file.name} exceeds 5MB.`,
+        });
+        continue;
+      }
+
+      const key = getPendingFileKey(file);
+      if (existingKeys.has(key)) {
+        continue;
+      }
+
+      existingKeys.add(key);
+      nextFiles.push(file);
+    }
+
+    setPendingEditFiles(nextFiles);
   }
 
-  function closeImageModal() {
-    if (uploadingImage || addingImageManually || deletingImageId !== null) {
-      return;
-    }
-    setIsImageModalOpen(false);
+  function removePendingEditFile(file: File) {
+    const key = getPendingFileKey(file);
+    setPendingEditFiles((current) => current.filter((entry) => getPendingFileKey(entry) !== key));
   }
 
-  async function addImageToProduct(imageUrl: string, fileId: string) {
-    if (!editingId) {
-      throw new Error("No product selected");
-    }
-
-    const createdImage = await addProductImage(editingId, { imageUrl, fileId });
+  function removeExistingEditImage(image: ProductImage) {
     setEditingImages((currentImages) => {
-      const nextImages = [createdImage, ...currentImages];
+      const nextImages = currentImages.filter((entry) => entry.id !== image.id);
       setEditingProduct((currentProduct) =>
         currentProduct ? { ...currentProduct, images: nextImages } : currentProduct,
       );
       setEditForm((currentForm) => ({
         ...currentForm,
-        images: nextImages.map((image) => ({
-          imageUrl: image.imageUrl,
-          fileId: image.fileId,
+        images: nextImages.map((entry) => ({
+          imageUrl: entry.imageUrl,
+          fileId: entry.fileId,
         })),
       }));
       return nextImages;
     });
+    appToast("warning", {
+      title: "Image removed",
+      description: "Image will be removed when you save changes.",
+    });
   }
 
-  async function handleManualImageAdd() {
-    const imageUrl = manualImageUrl.trim();
-    const fileId = manualFileId.trim();
+  const selectedDownloadImages = useMemo(() => {
+    if (!downloadCandidate) {
+      return [];
+    }
 
-    if (!imageUrl || !fileId) {
+    const selectedIds = new Set(selectedDownloadImageIds);
+    return downloadCandidate.images.filter((image) => selectedIds.has(image.id));
+  }, [downloadCandidate, selectedDownloadImageIds]);
+
+  function openPreview(product: Product, showMissingToast = true) {
+    if (!product.images.length) {
+      if (showMissingToast) {
+        appToast("warning", {
+          title: "No images",
+          description: "This product does not have images to preview.",
+        });
+      }
+      return;
+    }
+
+    setPreviewCandidate(product);
+    setPreviewImageIndex(0);
+  }
+
+  function openDownloadModal(product: Product) {
+    if (!product.images.length) {
       appToast("warning", {
-        title: "Missing image fields",
-        description: "Image URL and file ID are required.",
+        title: "No images",
+        description: "This product does not have images to download.",
       });
       return;
     }
 
-    setAddingImageManually(true);
-
-    try {
-      await addImageToProduct(imageUrl, fileId);
-      setManualImageUrl("");
-      setManualFileId("");
-      appToast("success", {
-        title: "Image added",
-        description: "Image was linked to this product.",
-      });
-    } catch (imageError) {
-      const message = imageError instanceof Error ? imageError.message : "Failed to add image";
-      appToast("error", {
-        title: "Image add failed",
-        description: message,
-      });
-    } finally {
-      setAddingImageManually(false);
-    }
+    setDownloadCandidate(product);
+    setSelectedDownloadImageIds(product.images.map((image) => image.id));
   }
 
-  async function handleImageDelete(image: ProductImage) {
-    setDeletingImageId(image.id);
+  function toggleDownloadImage(imageId: number) {
+    setSelectedDownloadImageIds((current) =>
+      current.includes(imageId) ? current.filter((id) => id !== imageId) : [...current, imageId],
+    );
+  }
+
+  async function downloadSelectedImages() {
+    if (!downloadCandidate) {
+      return;
+    }
+
+    if (!selectedDownloadImages.length) {
+      appToast("warning", {
+        title: "Select images",
+        description: "Select at least one image to download.",
+      });
+      return;
+    }
+
+    setDownloadingImages(true);
 
     try {
-      await deleteProductImage(image.id);
-      setEditingImages((currentImages) => {
-        const nextImages = currentImages.filter((entry) => entry.id !== image.id);
-        setEditingProduct((currentProduct) =>
-          currentProduct ? { ...currentProduct, images: nextImages } : currentProduct,
-        );
-        setEditForm((currentForm) => ({
-          ...currentForm,
-          images: nextImages.map((entry) => ({
-            imageUrl: entry.imageUrl,
-            fileId: entry.fileId,
-          })),
-        }));
-        return nextImages;
+      const pickerWindow = window as WindowWithDirectoryPicker;
+      const modelSlug = sanitizeFileNamePart(downloadCandidate.modelNo) || `product-${downloadCandidate.id}`;
+      const mimeToExtensions: Record<string, string[]> = {
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/png": [".png"],
+        "image/webp": [".webp"],
+      };
+
+      if (pickerWindow.showDirectoryPicker) {
+        const directoryHandle = await pickerWindow.showDirectoryPicker();
+
+        for (let index = 0; index < selectedDownloadImages.length; index += 1) {
+          const image = selectedDownloadImages[index];
+          const response = await fetch(image.imageUrl);
+          if (!response.ok) {
+            throw new Error(`Failed to download image ${index + 1}.`);
+          }
+
+          const blob = await response.blob();
+          const extension = inferFileExtension(image.imageUrl, blob.type);
+          const fileName = `${modelSlug}-${String(index + 1).padStart(2, "0")}.${extension}`;
+          const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
+          const writable = await fileHandle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+        }
+      } else if (pickerWindow.showSaveFilePicker) {
+        for (let index = 0; index < selectedDownloadImages.length; index += 1) {
+          const image = selectedDownloadImages[index];
+          const response = await fetch(image.imageUrl);
+          if (!response.ok) {
+            throw new Error(`Failed to download image ${index + 1}.`);
+          }
+
+          const blob = await response.blob();
+          const extension = inferFileExtension(image.imageUrl, blob.type);
+          const fileName = `${modelSlug}-${String(index + 1).padStart(2, "0")}.${extension}`;
+          const saveHandle = await pickerWindow.showSaveFilePicker({
+            suggestedName: fileName,
+            excludeAcceptAllOption: false,
+            types: [
+              {
+                description: "Image file",
+                accept: {
+                  [blob.type || "image/*"]: mimeToExtensions[blob.type] ?? [`.${extension}`],
+                },
+              },
+            ],
+          });
+
+          const writable = await saveHandle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+        }
+      } else {
+        for (let index = 0; index < selectedDownloadImages.length; index += 1) {
+          const image = selectedDownloadImages[index];
+          const response = await fetch(image.imageUrl);
+          if (!response.ok) {
+            throw new Error(`Failed to download image ${index + 1}.`);
+          }
+
+          const blob = await response.blob();
+          const extension = inferFileExtension(image.imageUrl, blob.type);
+          const fileName = `${modelSlug}-${String(index + 1).padStart(2, "0")}.${extension}`;
+          const objectUrl = URL.createObjectURL(blob);
+          const anchor = document.createElement("a");
+          anchor.href = objectUrl;
+          anchor.download = fileName;
+          anchor.rel = "noopener";
+          document.body.append(anchor);
+          anchor.click();
+          anchor.remove();
+          URL.revokeObjectURL(objectUrl);
+        }
+
+        appToast("info", {
+          title: "Browser fallback used",
+          description:
+            "Folder picker is unavailable in this browser. Files were downloaded using standard browser download.",
+        });
+      }
+
+      appToast("success", {
+        title: "Download complete",
+        description: `${selectedDownloadImages.length} image(s) saved.`,
       });
-      appToast("warning", {
-        title: "Image removed",
-        description: "Image deleted from this product.",
-      });
-    } catch (imageError) {
-      const message = imageError instanceof Error ? imageError.message : "Failed to delete image";
-      appToast("error", {
-        title: "Image delete failed",
-        description: message,
-      });
+      setDownloadCandidate(null);
+      setSelectedDownloadImageIds([]);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        appToast("info", {
+          title: "Download canceled",
+          description: "No files were downloaded.",
+        });
+      } else {
+        appToast("error", {
+          title: "Download failed",
+          description: error instanceof Error ? error.message : "Unable to download images.",
+        });
+      }
     } finally {
-      setDeletingImageId(null);
+      setDownloadingImages(false);
     }
   }
 
@@ -1066,28 +1252,25 @@ export default function InventoryDashboard() {
               </select>
             </div>
 
-            {/* QUANTITY AMOUNT */}
-            <Input
-              variant="flat"
-              type="number"
-              min={0}
-              step="1"
-              label="Quantity Amount"
-              placeholder="e.g. 50"
-              value={quantityFilterValue}
-              onChange={(event) => {
-                setQuantityFilterValue(event.target.value);
-                setCurrentPage(1);
-              }}
-              classNames={filterFieldClassNames}
-            />
-
             {/* QUANTITY CONDITION */}
-            <div className="space-y-1 rounded-xl border border-slate-200/80 bg-white/85 p-2">
+            <div className="space-y-2 rounded-xl border border-slate-200/80 bg-white/85 p-2">
               <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
                 Quantity Condition
               </p>
-
+              <Input
+                variant="flat"
+                type="number"
+                min={0}
+                step="1"
+                label="Quantity Amount"
+                placeholder="e.g. 50"
+                value={quantityFilterValue}
+                onChange={(event) => {
+                  setQuantityFilterValue(event.target.value);
+                  setCurrentPage(1);
+                }}
+                classNames={filterFieldClassNames}
+              />
               <Tabs
                 selectedKey={quantityCompare}
                 onSelectionChange={(key) => {
@@ -1196,7 +1379,11 @@ export default function InventoryDashboard() {
               <TableBody emptyContent={loading ? "Loading inventory..." : "No products found."}>
                 {products.map((product) => (
 
-                  <TableRow key={product.id} className="group hover:bg-slate-100/50">
+                  <TableRow
+                    key={product.id}
+                    className="group cursor-pointer hover:bg-slate-100/50"
+                    onClick={() => openPreview(product, false)}
+                  >
                     <TableCell className="font-semibold text-slate-900">{product.modelNo}</TableCell>
                     <TableCell>{product.type || "-"}</TableCell>
                     <TableCell>{product.quantity}</TableCell>
@@ -1220,13 +1407,14 @@ export default function InventoryDashboard() {
                     </TableCell>
                     <TableCell>{formatDate(product.updatedAt)}</TableCell>
                     <TableCell>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <Button
                           size="sm"
                           color="primary"
                           variant="flat"
                           className="pointer-events-auto"
-                          onClick={() => {
+                          onClick={(event) => {
+                            event.stopPropagation();
                             void startEdit(product);
                           }}
                         >
@@ -1238,7 +1426,10 @@ export default function InventoryDashboard() {
                           color="danger"
                           variant="flat"
                           className="pointer-events-auto"
-                          onClick={() => askDelete(product)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            askDelete(product);
+                          }}
                         >
                           Delete
                         </Button>
@@ -1266,347 +1457,13 @@ export default function InventoryDashboard() {
         </CardBody>
       </Card>
 
-      <Card className={`${surfaceCardClassName} border border-slate-200/80 from-slate-50 to-slate-100/45`}>
-        <CardHeader>
-          <h2 className="text-lg font-semibold text-slate-900">Lookup Manager</h2>
-        </CardHeader>
-        <CardBody className="space-y-3">
-          <Tabs selectedKey={lookupTab} onSelectionChange={handleLookupTabChange} variant="bordered">
-            <Tab key="models" title="Models" />
-            <Tab key="colors" title="Colors" />
-            <Tab key="calibers" title="Calibers" />
-          </Tabs>
-
-          {lookupTab === "models" && (
-            <>
-              <div className="flex gap-2">
-                <Input
-                  variant="bordered"
-                  label="Add New Model"
-                  placeholder="e.g. 3135"
-                  value={newModelInput}
-                  onChange={(event) => setNewModelInput(event.target.value)}
-                />
-                <Button
-                  color="primary"
-                  className="h-12 self-end"
-                  isLoading={creatingModel}
-                  onClick={() => {
-                    void handleCreateLookupModel();
-                  }}
-                >
-                  Add
-                </Button>
-              </div>
-
-              <Input
-                variant="bordered"
-                label="Search Models"
-                placeholder="Type to filter..."
-                value={lookupModelFilter}
-                onFocus={() => {
-                  void loadLookupModels();
-                }}
-                onChange={(event) => setLookupModelFilter(event.target.value)}
-              />
-
-              <div className="max-h-[320px] space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
-                {filteredLookupModels.length === 0 ? (
-                  <p className="px-2 py-1 text-sm text-slate-500">
-                    {loadingModels ? "Loading models..." : "No models found."}
-                  </p>
-                ) : (
-                  filteredLookupModels.map((model) => (
-                    <div key={model.id} className="space-y-2 rounded-lg border border-slate-200 bg-white p-2">
-                      {editingModelId === model.id ? (
-                        <div className="space-y-2">
-                          <Input
-                            variant="bordered"
-                            size="sm"
-                            value={editingModelNo}
-                            onChange={(event) => setEditingModelNo(event.target.value)}
-                          />
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              color="primary"
-                              isLoading={savingModelId === model.id}
-                              onClick={() => {
-                                void saveLookupModelEdit(model.id);
-                              }}
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="flat"
-                              onClick={() => {
-                                setEditingModelId(null);
-                                setEditingModelNo("");
-                              }}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900">{model.modelNo}</p>
-                            <p className="text-xs text-slate-500">{model.productCount} product(s)</p>
-                          </div>
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              variant="flat"
-                              onClick={() => {
-                                setEditingModelId(model.id);
-                                setEditingModelNo(model.modelNo);
-                              }}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              color="danger"
-                              variant="flat"
-                              isLoading={deletingModelId === model.id}
-                              onClick={() => {
-                                void removeLookupModel(model);
-                              }}
-                            >
-                              Delete
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </>
-          )}
-
-          {lookupTab === "colors" && (
-            <>
-              <div className="flex gap-2">
-                <Input
-                  variant="bordered"
-                  label="Add New Color"
-                  placeholder="e.g. Gold"
-                  value={newColorInput}
-                  onChange={(event) => setNewColorInput(event.target.value)}
-                />
-                <Button
-                  color="primary"
-                  className="h-12 self-end"
-                  isLoading={creatingColor}
-                  onClick={() => {
-                    void handleCreateLookupColor();
-                  }}
-                >
-                  Add
-                </Button>
-              </div>
-
-              <Input
-                variant="bordered"
-                label="Search Colors"
-                placeholder="Type to filter..."
-                value={lookupColorFilter}
-                onFocus={() => {
-                  void refreshLookupColors();
-                }}
-                onChange={(event) => setLookupColorFilter(event.target.value)}
-              />
-
-              <div className="max-h-[320px] space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
-                {filteredLookupColors.length === 0 ? (
-                  <p className="px-2 py-1 text-sm text-slate-500">No colors found.</p>
-                ) : (
-                  filteredLookupColors.map((color) => (
-                    <div key={color.id} className="space-y-2 rounded-lg border border-slate-200 bg-white p-2">
-                      {editingColorId === color.id ? (
-                        <div className="space-y-2">
-                          <Input
-                            variant="bordered"
-                            size="sm"
-                            value={editingColorName}
-                            onChange={(event) => setEditingColorName(event.target.value)}
-                          />
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              color="primary"
-                              isLoading={savingColorId === color.id}
-                              onClick={() => {
-                                void saveLookupColorEdit(color.id);
-                              }}
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="flat"
-                              onClick={() => {
-                                setEditingColorId(null);
-                                setEditingColorName("");
-                              }}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900">{color.colorName}</p>
-                            <p className="text-xs text-slate-500">{color.productCount} product(s)</p>
-                          </div>
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              variant="flat"
-                              onClick={() => {
-                                setEditingColorId(color.id);
-                                setEditingColorName(color.colorName);
-                              }}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              color="danger"
-                              variant="flat"
-                              isLoading={deletingColorId === color.id}
-                              onClick={() => {
-                                void removeLookupColor(color);
-                              }}
-                            >
-                              Delete
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </>
-          )}
-
-          {lookupTab === "calibers" && (
-            <>
-              <div className="flex gap-2">
-                <Input
-                  variant="bordered"
-                  label="Add New Caliber"
-                  placeholder="e.g. 3135"
-                  value={newCaliberInput}
-                  onChange={(event) => setNewCaliberInput(event.target.value)}
-                />
-                <Button
-                  color="primary"
-                  className="h-12 self-end"
-                  isLoading={creatingCaliber}
-                  onClick={() => {
-                    void handleCreateLookupCaliber();
-                  }}
-                >
-                  Add
-                </Button>
-              </div>
-
-              <Input
-                variant="bordered"
-                label="Search Calibers"
-                placeholder="Type to filter..."
-                value={lookupCaliberFilter}
-                onFocus={() => {
-                  void refreshLookupCalibers();
-                }}
-                onChange={(event) => setLookupCaliberFilter(event.target.value)}
-              />
-
-              <div className="max-h-[320px] space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
-                {filteredLookupCalibers.length === 0 ? (
-                  <p className="px-2 py-1 text-sm text-slate-500">No calibers found.</p>
-                ) : (
-                  filteredLookupCalibers.map((caliber) => (
-                    <div key={caliber.id} className="space-y-2 rounded-lg border border-slate-200 bg-white p-2">
-                      {editingCaliberId === caliber.id ? (
-                        <div className="space-y-2">
-                          <Input
-                            variant="bordered"
-                            size="sm"
-                            value={editingCaliberName}
-                            onChange={(event) => setEditingCaliberName(event.target.value)}
-                          />
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              color="primary"
-                              isLoading={savingCaliberId === caliber.id}
-                              onClick={() => {
-                                void saveLookupCaliberEdit(caliber.id);
-                              }}
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="flat"
-                              onClick={() => {
-                                setEditingCaliberId(null);
-                                setEditingCaliberName("");
-                              }}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-slate-900">{caliber.caliberName}</p>
-                            <p className="text-xs text-slate-500">{caliber.productCount} product(s)</p>
-                          </div>
-                          <div className="flex gap-2">
-                            <Button
-                              size="sm"
-                              variant="flat"
-                              onClick={() => {
-                                setEditingCaliberId(caliber.id);
-                                setEditingCaliberName(caliber.caliberName);
-                              }}
-                            >
-                              Edit
-                            </Button>
-                            <Button
-                              size="sm"
-                              color="danger"
-                              variant="flat"
-                              isLoading={deletingCaliberId === caliber.id}
-                              onClick={() => {
-                                void removeLookupCaliber(caliber);
-                              }}
-                            >
-                              Delete
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
-            </>
-          )}
-        </CardBody>
-      </Card>
-
-      <Modal isOpen={editingId !== null} onOpenChange={(open) => !open && stopEdit()} size="4xl">
-        <ModalContent>
+      <Modal
+        isOpen={editingId !== null}
+        onOpenChange={(open) => !open && stopEdit()}
+        size="4xl"
+        scrollBehavior="inside"
+      >
+        <ModalContent className="max-h-[90vh]">
           <ModalHeader className="flex flex-col gap-1">
             <span className="text-lg font-semibold">Edit Product Details</span>
             {editingProduct && (
@@ -1615,7 +1472,7 @@ export default function InventoryDashboard() {
               </span>
             )}
           </ModalHeader>
-          <ModalBody className="space-y-4">
+          <ModalBody className="space-y-4 overflow-y-auto">
             {loadingEditDetails && (
               <Chip color="warning" variant="flat">
                 Loading latest product details...
@@ -1638,30 +1495,69 @@ export default function InventoryDashboard() {
                 </div>
                 <div>
                   <p className="text-xs uppercase tracking-wide text-slate-500">Images</p>
-                  <p className="font-semibold text-slate-900">{editingImages.length}</p>
+                  <p className="font-semibold text-slate-900">
+                    {editingImages.length + pendingEditFiles.length}
+                  </p>
                 </div>
               </div>
             )}
 
             <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-slate-900">Product Images</p>
-                <Button size="sm" variant="flat" color="primary" onClick={openImageModal}>
-                  Manage Images
-                </Button>
-              </div>
+              <p className="mb-3 text-sm font-semibold text-slate-900">Product Images</p>
 
-              {editingImages.length > 0 ? (
+              <input
+                type="file"
+                multiple
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                onChange={(event) => handleEditFileSelection(event.target.files)}
+                className="mb-3 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-slate-700"
+              />
+
+              {editingImages.length === 0 && pendingEditPreviews.length === 0 ? (
+                <p className="text-xs text-slate-500">No images attached to this product.</p>
+              ) : (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {editingImages.map((image) => (
                     <div key={image.id} className="overflow-hidden rounded-lg border border-slate-200">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={image.imageUrl} alt={editForm.modelNo} className="h-24 w-full object-cover" />
+                      <div className="p-2">
+                        <Button
+                          size="sm"
+                          color="danger"
+                          variant="flat"
+                          fullWidth
+                          onClick={() => removeExistingEditImage(image)}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+
+                  {pendingEditPreviews.map((preview) => (
+                    <div key={preview.key} className="overflow-hidden rounded-lg border border-slate-200">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={preview.previewUrl}
+                        alt={preview.file.name}
+                        className="h-24 w-full object-cover"
+                      />
+                      <div className="space-y-1 p-2">
+                        <p className="truncate text-[11px] text-slate-500">{preview.file.name}</p>
+                        <Button
+                          size="sm"
+                          color="danger"
+                          variant="flat"
+                          fullWidth
+                          onClick={() => removePendingEditFile(preview.file)}
+                        >
+                          Remove
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
-              ) : (
-                <p className="text-xs text-slate-500">No images attached to this product.</p>
               )}
             </div>
 
@@ -1779,129 +1675,206 @@ export default function InventoryDashboard() {
         </ModalContent>
       </Modal>
 
-      <Modal isOpen={isImageModalOpen} onOpenChange={(open) => !open && closeImageModal()} size="3xl">
-        <ModalContent>
-          <ModalHeader>Manage Images</ModalHeader>
-          <ModalBody className="space-y-4">
-            <p className="text-sm text-slate-600">{imageUploadHelperText}</p>
-
-            {isImagekitConfigured && (
-              <IKContext
-                publicKey={imagekitPublicKey}
-                urlEndpoint={imagekitUrlEndpoint}
-                authenticator={authenticator}
-              >
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <IKUpload
-                    fileName={`inventory-model-${editingId ?? "unknown"}`}
-                    folder="/stock-products"
-                    useUniqueFileName
-                    className="w-full text-sm text-slate-700 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-slate-700 sm:w-auto"
-                    onUploadStart={() => {
-                      setUploadingImage(true);
-                      appToast("info", {
-                        title: "Upload started",
-                        description: "Uploading image to ImageKit.",
-                      });
-                    }}
-                    onSuccess={(response: ImageKitUploadResponse) => {
-                      void (async () => {
-                        try {
-                          await addImageToProduct(response.url, response.fileId);
-                          appToast("success", {
-                            title: "Image uploaded",
-                            description: "Image added to this product.",
-                          });
-                        } catch (uploadError) {
-                          const message =
-                            uploadError instanceof Error
-                              ? uploadError.message
-                              : "Failed to attach uploaded image";
-                          appToast("error", {
-                            title: "Upload attach failed",
-                            description: message,
-                          });
-                        } finally {
-                          setUploadingImage(false);
-                        }
-                      })();
-                    }}
-                    onError={(uploadError: unknown) => {
-                      console.error(uploadError);
-                      setUploadingImage(false);
-                      appToast("error", {
-                        title: "Upload failed",
-                        description: "Please try uploading this image again.",
-                      });
-                    }}
-                  />
-                  <Chip color={uploadingImage ? "warning" : "success"} variant="flat" className="mt-3">
-                    {uploadingImage ? "Uploading..." : "Ready"}
-                  </Chip>
-                </div>
-              </IKContext>
-            )}
-
-            <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[1fr_1fr_auto]">
-              <Input
-                variant="bordered"
-                label="Image URL"
-                placeholder="https://ik.imagekit.io/..."
-                value={manualImageUrl}
-                onChange={(event) => setManualImageUrl(event.target.value)}
-              />
-              <Input
-                variant="bordered"
-                label="File ID"
-                placeholder="imagekit-file-id"
-                value={manualFileId}
-                onChange={(event) => setManualFileId(event.target.value)}
-              />
-              <Button
-                color="primary"
-                className="h-12 self-end"
-                isLoading={addingImageManually}
-                onClick={handleManualImageAdd}
-              >
-                Add Image
-              </Button>
+      <Modal
+        isOpen={previewCandidate !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreviewCandidate(null);
+            setPreviewImageIndex(0);
+          }
+        }}
+        size="5xl"
+      >
+        <ModalContent className="max-h-[90vh]">
+          <ModalHeader className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-lg font-semibold">Image Preview</p>
+              <p className="text-xs text-slate-500">
+                {previewCandidate ? `${previewCandidate.modelNo} (${previewCandidate.images.length} image(s))` : ""}
+              </p>
             </div>
+          </ModalHeader>
+          <ModalBody className="overflow-y-auto">
+            {previewCandidate && previewCandidate.images.length > 0 && (
+              <div className="space-y-4">
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={previewCandidate.images[previewImageIndex]?.imageUrl}
+                    alt={`${previewCandidate.modelNo} image ${previewImageIndex + 1}`}
+                    className="h-[360px] w-full object-contain bg-slate-50"
+                  />
+                </div>
 
-            {editingImages.length > 0 ? (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {editingImages.map((image) => (
-                  <div key={image.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={image.imageUrl} alt={editForm.modelNo} className="h-28 w-full object-cover" />
-                    <div className="space-y-2 p-2">
-                      <p className="truncate text-[11px] text-slate-500">{image.fileId}</p>
-                      <Button
-                        size="sm"
-                        color="danger"
-                        variant="flat"
-                        fullWidth
-                        isLoading={deletingImageId === image.id}
-                        onClick={() => {
-                          void handleImageDelete(image);
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    </div>
-                  </div>
-                ))}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    isDisabled={previewImageIndex <= 0}
+                    onClick={() => setPreviewImageIndex((current) => Math.max(current - 1, 0))}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    isDisabled={previewImageIndex >= previewCandidate.images.length - 1}
+                    onClick={() =>
+                      setPreviewImageIndex((current) =>
+                        Math.min(current + 1, previewCandidate.images.length - 1),
+                      )
+                    }
+                  >
+                    Next
+                  </Button>
+                  <Chip size="sm" variant="flat" color="primary">
+                    {previewImageIndex + 1} / {previewCandidate.images.length}
+                  </Chip>
+                  <Button
+                    size="sm"
+                    color="secondary"
+                    variant="flat"
+                    startContent={<DownloadIcon />}
+                    onClick={() => {
+                      openDownloadModal(previewCandidate);
+                    }}
+                  >
+                    Download
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                  {previewCandidate.images.map((image, index) => (
+                    <button
+                      type="button"
+                      key={image.id}
+                      onClick={() => setPreviewImageIndex(index)}
+                      className={`overflow-hidden rounded-lg border ${index === previewImageIndex
+                          ? "border-sky-500 ring-2 ring-sky-200"
+                          : "border-slate-200"
+                        }`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={image.imageUrl}
+                        alt={`${previewCandidate.modelNo} thumbnail ${index + 1}`}
+                        className="h-20 w-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
               </div>
-            ) : (
-              <p className="text-sm text-slate-500">No images attached yet.</p>
             )}
           </ModalBody>
           <ModalFooter>
             <Button
               variant="flat"
-              onClick={closeImageModal}
-              isDisabled={uploadingImage || addingImageManually || deletingImageId !== null}
+              onClick={() => {
+                setPreviewCandidate(null);
+                setPreviewImageIndex(0);
+              }}
             >
-              Done
+              Close
+            </Button>
+          </ModalFooter>
+        </ModalContent>
+      </Modal>
+
+      <Modal
+        isOpen={downloadCandidate !== null}
+        onOpenChange={(open) => {
+          if (!open && !downloadingImages) {
+            setDownloadCandidate(null);
+            setSelectedDownloadImageIds([]);
+          }
+        }}
+        size="3xl"
+      >
+        <ModalContent className="max-h-[90vh]">
+          <ModalHeader className="flex flex-col gap-1">
+            <span className="text-lg font-semibold">Download Product Images</span>
+            <span className="text-xs text-slate-500">
+              {downloadCandidate
+                ? `${downloadCandidate.modelNo} - Select images to download`
+                : ""}
+            </span>
+          </ModalHeader>
+          <ModalBody className="space-y-3 overflow-y-auto">
+            {downloadCandidate && (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    onClick={() =>
+                      setSelectedDownloadImageIds(downloadCandidate.images.map((image) => image.id))
+                    }
+                  >
+                    Select All
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    onClick={() => setSelectedDownloadImageIds([])}
+                  >
+                    Clear
+                  </Button>
+                  <Chip size="sm" variant="flat" color="primary">
+                    {selectedDownloadImageIds.length} selected
+                  </Chip>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {downloadCandidate.images.map((image, index) => {
+                    const checked = selectedDownloadImageIds.includes(image.id);
+                    return (
+                      <label
+                        key={image.id}
+                        className={`cursor-pointer overflow-hidden rounded-lg border ${checked ? "border-sky-400 ring-2 ring-sky-100" : "border-slate-200"
+                          }`}
+                      >
+                        <div className="relative">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={image.imageUrl}
+                            alt={`${downloadCandidate.modelNo} download ${index + 1}`}
+                            className="h-28 w-full object-cover"
+                          />
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleDownloadImage(image.id)}
+                            className="absolute left-2 top-2 h-4 w-4"
+                          />
+                        </div>
+                        <div className="px-2 py-1 text-xs text-slate-600">Image {index + 1}</div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </ModalBody>
+          <ModalFooter>
+            <Button
+              variant="flat"
+              isDisabled={downloadingImages}
+              onClick={() => {
+                setDownloadCandidate(null);
+                setSelectedDownloadImageIds([]);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              color="secondary"
+              isLoading={downloadingImages}
+              startContent={downloadingImages ? undefined : <DownloadIcon />}
+              onClick={() => {
+                void downloadSelectedImages();
+              }}
+            >
+              Download Selected
             </Button>
           </ModalFooter>
         </ModalContent>

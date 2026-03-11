@@ -27,7 +27,7 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
 
   const helperText = useMemo(() => {
     if (isConfigured) {
-      return "Upload one image at a time. You can add multiple images.";
+      return "Upload one or more images. You can add multiple images.";
     }
 
     return "Set NEXT_PUBLIC_IMAGEKIT_PUBLIC_KEY and NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT to enable upload.";
@@ -62,6 +62,7 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
           >
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
               <IKUpload
+                multiple
                 fileName={`stock-model-${uploadCount}`}
                 folder="/stock-products"
                 useUniqueFileName

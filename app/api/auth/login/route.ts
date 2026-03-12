@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import {
-  getAuthCookieMaxAgeSeconds,
   getAuthCookieName,
   getConfiguredAdminCredentials,
   isValidLogin,
@@ -53,7 +52,6 @@ export async function POST(request: Request) {
       secure: shouldUseSecureCookies(),
       sameSite: "lax",
       path: "/",
-      maxAge: getAuthCookieMaxAgeSeconds(),
     });
 
     return response;
@@ -62,4 +60,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Login failed." }, { status: 500 });
   }
 }
-

@@ -23,7 +23,6 @@ import {
   TableHeader,
   TableRow,
   Tabs,
-  Textarea,
 } from "@heroui/react";
 import {
   createCaliberName,
@@ -68,6 +67,7 @@ const EMPTY_EDIT_FORM: ProductPayload = {
   color: "",
   caliber: "",
   inStock: true,
+  hasDial: false,
   images: [],
 };
 
@@ -91,10 +91,11 @@ function toEditForm(product: Product): ProductPayload {
     caliberId: product.caliberId,
     type: product.type,
     quantity: product.quantity,
-    description: product.description ?? "",
+    description: "",
     color: product.color,
     caliber: product.caliber,
     inStock: product.inStock,
+    hasDial: product.hasDial,
     images: product.images.map((image) => ({
       imageUrl: image.imageUrl,
       fileId: image.fileId,
@@ -211,6 +212,7 @@ export default function InventoryDashboard() {
   const [colorOptions, setColorOptions] = useState<ProductColor[]>([]);
   const [caliberOptions, setCaliberOptions] = useState<ProductCaliber[]>([]);
   const [inStockFilter, setInStockFilter] = useState<InStockFilter>("all");
+  const [hasDialFilter, setHasDialFilter] = useState<InStockFilter>("all");
   const [quantityCompare, setQuantityCompare] = useState<QuantityCompareUiFilter>("none");
   const [quantityFilterValue, setQuantityFilterValue] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -276,7 +278,7 @@ export default function InventoryDashboard() {
   };
 
   const stockTabSharedClassName =
-    "h-10 min-w-[140px] border font-semibold transition-colors data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35";
+    "h-10 w-full min-w-0 border px-2 text-xs font-semibold transition-colors sm:min-w-[140px] sm:w-auto sm:text-sm data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35";
   const quantityTabSharedClassName =
     "h-9 min-w-[88px] border px-2 font-semibold text-xs transition-colors data-[focus-visible=true]:outline-none data-[focus-visible=true]:ring-2 data-[focus-visible=true]:ring-sky-500/35 sm:text-sm";
 
@@ -307,6 +309,7 @@ export default function InventoryDashboard() {
           color: colorFilter,
           caliber: caliberFilter,
           inStock: inStockFilter,
+          hasDial: hasDialFilter,
           quantityCompare: includeQuantityFilter && isQuantityValueValid ? quantityCompare : undefined,
           quantityValue: includeQuantityFilter && isQuantityValueValid ? parsedQuantityValue : undefined,
           page: currentPage,
@@ -330,7 +333,17 @@ export default function InventoryDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [caliberFilter, colorFilter, currentPage, inStockFilter, query, quantityCompare, quantityFilterValue, typeFilter]);
+  }, [
+    caliberFilter,
+    colorFilter,
+    currentPage,
+    hasDialFilter,
+    inStockFilter,
+    query,
+    quantityCompare,
+    quantityFilterValue,
+    typeFilter,
+  ]);
 
   const pendingEditPreviews = useMemo(
     () =>
@@ -1138,7 +1151,7 @@ export default function InventoryDashboard() {
                 Inventory Search
               </h1>
               <p className="text-sm text-slate-600">
-                Search by model/quantity text, filter by type/color/caliber, compare quantity, and check stock status.
+                Search by model/quantity text, filter by type/color/caliber, compare quantity, and check stock/dial status.
               </p>
             </div>
             <Chip color="primary" variant="flat">
@@ -1148,7 +1161,7 @@ export default function InventoryDashboard() {
           <p
             className={`${statusStripClassName} px-3 py-2 text-xs font-semibold uppercase tracking-[0.1em] text-amber-700`}
           >
-            Filter by stock, type, color, and caliber to quickly edit or delete products.
+            Filter by stock, dial, type, color, and caliber to quickly edit or delete products.
           </p>
         </CardBody>
       </Card>
@@ -1314,6 +1327,7 @@ export default function InventoryDashboard() {
                   setColorFilter("");
                   setCaliberFilter("");
                   setInStockFilter("all");
+                  setHasDialFilter("all");
                   setQuantityCompare("none");
                   setQuantityFilterValue("");
                   setCurrentPage(1);
@@ -1334,7 +1348,7 @@ export default function InventoryDashboard() {
               }}
               variant="bordered"
               classNames={{
-                tabList: "gap-2 rounded-lg bg-transparent p-0",
+                tabList: "grid w-full grid-cols-3 gap-2 rounded-lg bg-transparent p-0",
                 cursor: "hidden",
               }}
             >
@@ -1355,13 +1369,43 @@ export default function InventoryDashboard() {
               />
             </Tabs>
           </div>
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-2">
+            <Tabs
+              selectedKey={hasDialFilter}
+              onSelectionChange={(key) => {
+                setHasDialFilter(String(key) as InStockFilter);
+                setCurrentPage(1);
+              }}
+              variant="bordered"
+              classNames={{
+                tabList: "grid w-full grid-cols-3 gap-2 rounded-lg bg-transparent p-0",
+                cursor: "hidden",
+              }}
+            >
+              <Tab
+                key="all"
+                title="All Dial"
+                className={`${stockTabSharedClassName} border-slate-300 bg-white text-slate-700 data-[hover-unselected=true]:bg-slate-100 data-[selected=true]:border-sky-400 data-[selected=true]:bg-sky-100 data-[selected=true]:text-sky-800`}
+              />
+              <Tab
+                key="true"
+                title="Dial"
+                className={`${stockTabSharedClassName} border-cyan-300 bg-cyan-50/40 text-cyan-700 data-[hover-unselected=true]:bg-cyan-100/60 data-[selected=true]:border-cyan-500 data-[selected=true]:bg-cyan-200/70 data-[selected=true]:text-cyan-900`}
+              />
+              <Tab
+                key="false"
+                title="No Dial"
+                className={`${stockTabSharedClassName} border-slate-300 bg-slate-100/65 text-slate-700 data-[hover-unselected=true]:bg-slate-200/70 data-[selected=true]:border-slate-500 data-[selected=true]:bg-slate-300/70 data-[selected=true]:text-slate-900`}
+              />
+            </Tabs>
+          </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-50/60">
             <Table
               aria-label="Inventory products table"
               removeWrapper
               classNames={{
-                table: "min-w-[980px] table-fixed",
+                table: "min-w-[1080px] table-fixed",
               }}
 
             >
@@ -1372,6 +1416,7 @@ export default function InventoryDashboard() {
                 <TableColumn className="text-left">CALIBER</TableColumn>
                 <TableColumn className="text-left">COLOR</TableColumn>
                 <TableColumn className="text-left">STOCK</TableColumn>
+                <TableColumn className="text-left">DIAL</TableColumn>
                 <TableColumn className="text-left">IMAGE</TableColumn>
                 <TableColumn className="text-left">UPDATED</TableColumn>
                 <TableColumn className="text-left">ACTIONS</TableColumn>
@@ -1392,6 +1437,11 @@ export default function InventoryDashboard() {
                     <TableCell>
                       <Chip color={product.inStock ? "success" : "danger"} variant="flat" size="sm">
                         {product.inStock ? "In Stock" : "Out of Stock"}
+                      </Chip>
+                    </TableCell>
+                    <TableCell>
+                      <Chip color={product.hasDial ? "secondary" : "default"} variant="flat" size="sm">
+                        {product.hasDial ? "Dial" : "No Dial"}
                       </Chip>
                     </TableCell>
                     <TableCell className="text-center">
@@ -1648,21 +1698,21 @@ export default function InventoryDashboard() {
               </div>
             </div>
 
-            <Textarea
-              variant="bordered"
-              label="Description"
-              minRows={3}
-              value={editForm.description}
-              onChange={(event) => updateEditField("description", event.target.value)}
-              classNames={editFieldClassNames}
-            />
-
-            <Switch
-              isSelected={editForm.inStock}
-              onValueChange={(value) => updateEditField("inStock", value)}
-            >
-              In Stock
-            </Switch>
+            <div className="flex flex-wrap items-center gap-6">
+              <Switch
+                isSelected={editForm.inStock}
+                onValueChange={(value) => updateEditField("inStock", value)}
+              >
+                In Stock
+              </Switch>
+              <Switch
+                isSelected={editForm.hasDial}
+                onValueChange={(value) => updateEditField("hasDial", value)}
+                color="secondary"
+              >
+                Dial Available
+              </Switch>
+            </div>
           </ModalBody>
           <ModalFooter>
             <Button variant="flat" onClick={stopEdit}>
@@ -1894,7 +1944,8 @@ export default function InventoryDashboard() {
                 </p>
                 <p className="text-xs text-rose-700">
                   Type {deleteCandidate.type} | Caliber {deleteCandidate.caliber} -{" "}
-                  {deleteCandidate.inStock ? "In Stock" : "Out of Stock"}
+                  {deleteCandidate.inStock ? "In Stock" : "Out of Stock"} |{" "}
+                  {deleteCandidate.hasDial ? "Dial" : "No Dial"}
                 </p>
               </div>
             )}

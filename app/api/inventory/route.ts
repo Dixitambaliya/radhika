@@ -31,6 +31,7 @@ export async function GET(request: Request) {
       color: searchParams.get("color") ?? undefined,
       caliber: searchParams.get("caliber") ?? undefined,
       inStock: (searchParams.get("inStock") as InventoryListFilters["inStock"]) ?? "all",
+      hasDial: (searchParams.get("hasDial") as InventoryListFilters["hasDial"]) ?? "all",
       quantityCompare:
         (searchParams.get("quantityCompare") as InventoryListFilters["quantityCompare"]) ?? undefined,
       quantityValue: parseQueryNumber(searchParams.get("quantityValue")),

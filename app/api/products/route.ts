@@ -25,6 +25,7 @@ type ProductRow = RowDataPacket & {
   color: string;
   caliber: string;
   inStock: 0 | 1;
+  hasDial: 0 | 1;
   createdAt: string;
   updatedAt: string;
 };
@@ -40,8 +41,9 @@ type ProductCountRow = RowDataPacket & {
   totalItems: number;
 };
 
-type ProductResponse = Omit<ProductRow, "inStock"> & {
+type ProductResponse = Omit<ProductRow, "inStock" | "hasDial"> & {
   inStock: boolean;
+  hasDial: boolean;
   images: Array<{
     id: number;
     imageUrl: string;
@@ -104,6 +106,7 @@ function normalizeProducts(rows: ProductRow[], imageRows: ProductImageRow[]): Pr
     return {
       ...row,
       inStock: row.inStock === 1,
+      hasDial: row.hasDial === 1,
       images,
     };
   });
@@ -119,6 +122,7 @@ export async function GET(request: Request) {
     const color = searchParams.get("color")?.trim() ?? "";
     const caliber = searchParams.get("caliber")?.trim() ?? "";
     const inStock = searchParams.get("inStock")?.trim() ?? "all";
+    const hasDial = searchParams.get("hasDial")?.trim() ?? "all";
     const quantityCompareRaw = searchParams.get("quantityCompare")?.trim().toLowerCase() ?? "";
     const quantityValueRaw = searchParams.get("quantityValue")?.trim() ?? "";
     const hasQuantityCompare = Boolean(quantityCompareRaw);
@@ -187,6 +191,12 @@ export async function GET(request: Request) {
       whereSql += " AND p.in_stock = 1";
     } else if (inStock === "false") {
       whereSql += " AND p.in_stock = 0";
+    }
+
+    if (hasDial === "true") {
+      whereSql += " AND p.has_dial = 1";
+    } else if (hasDial === "false") {
+      whereSql += " AND p.has_dial = 0";
     }
 
     if (quantityCompare && quantityValue !== null) {
@@ -289,8 +299,9 @@ export async function POST(request: Request) {
         product_type,
         quantity,
         description,
-        in_stock
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        in_stock,
+        has_dial
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         model.id,
         model.modelNo,
@@ -302,6 +313,7 @@ export async function POST(request: Request) {
         payload.quantity,
         toNullableText(payload.description),
         payload.inStock ? 1 : 0,
+        payload.hasDial ? 1 : 0,
       ],
     );
 

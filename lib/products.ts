@@ -23,6 +23,7 @@ export interface ProductInput {
   color: string;
   caliber: string;
   inStock: boolean;
+  hasDial: boolean;
   images: ProductImageInput[];
 }
 
@@ -46,6 +47,7 @@ export const PRODUCT_SELECT_SQL = `
     COALESCE(c.color_name, p.color) AS color,
     COALESCE(cb.caliber_name, p.caliber) AS caliber,
     p.in_stock AS inStock,
+    p.has_dial AS hasDial,
     p.created_at AS createdAt,
     p.updated_at AS updatedAt
   FROM ${PRODUCTS_TABLE} p
@@ -365,13 +367,15 @@ export async function ensureProductSchema(): Promise<void> {
             caliber VARCHAR(120) NOT NULL,
             caliber_id BIGINT UNSIGNED NULL,
             in_stock TINYINT(1) NOT NULL DEFAULT 1,
+            has_dial TINYINT(1) NOT NULL DEFAULT 0,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (id),
             KEY idx_${PRODUCTS_TABLE}_model_no (model_no),
             KEY idx_${PRODUCTS_TABLE}_model_id (model_id),
             KEY idx_${PRODUCTS_TABLE}_color_id (color_id),
-            KEY idx_${PRODUCTS_TABLE}_caliber_id (caliber_id)
+            KEY idx_${PRODUCTS_TABLE}_caliber_id (caliber_id),
+            KEY idx_${PRODUCTS_TABLE}_has_dial (has_dial)
           ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         `);
 
@@ -419,6 +423,14 @@ export async function ensureProductSchema(): Promise<void> {
           await connection.query(
             `ALTER TABLE ${PRODUCTS_TABLE}
              ADD COLUMN caliber_id BIGINT UNSIGNED NULL AFTER caliber`,
+          );
+        }
+
+        const hasDialExists = await hasColumn(connection, PRODUCTS_TABLE, "has_dial");
+        if (!hasDialExists) {
+          await connection.query(
+            `ALTER TABLE ${PRODUCTS_TABLE}
+             ADD COLUMN has_dial TINYINT(1) NOT NULL DEFAULT 0 AFTER in_stock`,
           );
         }
 
@@ -674,6 +686,8 @@ export function parseProductInput(payload: unknown): ParseResult {
   const row = payload as Record<string, unknown>;
   const hasInStockValue = Object.prototype.hasOwnProperty.call(row, "inStock");
   const parsedInStock = hasInStockValue ? asBoolean(row.inStock) : true;
+  const hasHasDialValue = Object.prototype.hasOwnProperty.call(row, "hasDial");
+  const parsedHasDial = hasHasDialValue ? asBoolean(row.hasDial) : false;
   const parsedImages = asImages(row.images);
 
   const parsed: ProductInput = {
@@ -687,6 +701,7 @@ export function parseProductInput(payload: unknown): ParseResult {
     color: asText(row.color),
     caliber: asText(row.caliber),
     inStock: parsedInStock,
+    hasDial: parsedHasDial,
     images: parsedImages,
   };
 

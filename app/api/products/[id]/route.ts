@@ -30,6 +30,7 @@ type ProductRow = RowDataPacket & {
   color: string;
   caliber: string;
   inStock: 0 | 1;
+  hasDial: 0 | 1;
   createdAt: string;
   updatedAt: string;
 };
@@ -65,6 +66,7 @@ function normalizeProduct(
   color: string;
   caliber: string;
   inStock: boolean;
+  hasDial: boolean;
   createdAt: string;
   updatedAt: string;
   images: Array<{ id: number; imageUrl: string; fileId: string }>;
@@ -78,6 +80,7 @@ function normalizeProduct(
   return {
     ...row,
     inStock: row.inStock === 1,
+    hasDial: row.hasDial === 1,
     images: normalizedImages,
   };
 }
@@ -158,7 +161,8 @@ export async function PUT(request: Request, context: ProductRouteContext) {
          product_type = ?,
          quantity = ?,
          description = ?,
-         in_stock = ?
+         in_stock = ?,
+         has_dial = ?
        WHERE id = ?`,
       [
         model.id,
@@ -171,6 +175,7 @@ export async function PUT(request: Request, context: ProductRouteContext) {
         payload.quantity,
         toNullableText(payload.description),
         payload.inStock ? 1 : 0,
+        payload.hasDial ? 1 : 0,
         productId,
       ],
     );

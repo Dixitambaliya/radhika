@@ -33,6 +33,7 @@ type InventoryRow = RowDataPacket & {
   color: string;
   caliber: string;
   inStock: 0 | 1;
+  hasDial: 0 | 1;
   createdAt: string;
   updatedAt: string;
 };
@@ -87,6 +88,7 @@ export interface InventoryItem {
   color: string;
   caliber: string;
   inStock: boolean;
+  hasDial: boolean;
   createdAt: string;
   updatedAt: string;
   images: InventoryImage[];
@@ -110,6 +112,7 @@ export interface InventoryListFilters {
   color?: string;
   caliber?: string;
   inStock?: "all" | "true" | "false";
+  hasDial?: "all" | "true" | "false";
   quantityCompare?: "lt" | "gt";
   quantityValue?: number;
   page?: number;
@@ -127,6 +130,7 @@ export interface InventoryMutationPayload {
   quantity: string;
   description: string;
   inStock: boolean;
+  hasDial: boolean;
   imageUrls: string[];
 }
 
@@ -220,6 +224,7 @@ function mapInventory(rows: InventoryRow[], imageRows: InventoryImageRow[]): Inv
   return rows.map((row) => ({
     ...row,
     inStock: row.inStock === 1,
+    hasDial: row.hasDial === 1,
     images: imageMap.get(row.id) ?? [],
   }));
 }
@@ -382,6 +387,7 @@ export async function listInventory(filters: InventoryListFilters): Promise<Inve
   const color = sanitizeText(filters.color, 120);
   const caliber = sanitizeText(filters.caliber, 120);
   const inStock = filters.inStock ?? "all";
+  const hasDial = filters.hasDial ?? "all";
   const quantityCompare = filters.quantityCompare;
   const quantityValue =
     typeof filters.quantityValue === "number" && Number.isFinite(filters.quantityValue)
@@ -420,6 +426,12 @@ export async function listInventory(filters: InventoryListFilters): Promise<Inve
     whereSql += " AND p.in_stock = 1";
   } else if (inStock === "false") {
     whereSql += " AND p.in_stock = 0";
+  }
+
+  if (hasDial === "true") {
+    whereSql += " AND p.has_dial = 1";
+  } else if (hasDial === "false") {
+    whereSql += " AND p.has_dial = 0";
   }
 
   if (quantityCompare && quantityValue !== null) {
@@ -491,6 +503,7 @@ function buildPayloadCommon(data: {
   quantity: unknown;
   description: unknown;
   inStock: unknown;
+  hasDial: unknown;
   imageUrls: string[];
 }): InventoryMutationPayload {
   return {
@@ -504,6 +517,7 @@ function buildPayloadCommon(data: {
     quantity: sanitizeText(data.quantity, 255),
     description: sanitizeText(data.description, 5000),
     inStock: parseBoolean(data.inStock, true),
+    hasDial: parseBoolean(data.hasDial, false),
     imageUrls: dedupeStrings(data.imageUrls),
   };
 }
@@ -541,6 +555,7 @@ export function parseInventoryJsonPayload(payload: unknown): JsonParseResult {
     quantity: row.quantity,
     description: row.description,
     inStock: row.inStock,
+    hasDial: row.hasDial,
     imageUrls,
   });
 
@@ -564,6 +579,7 @@ function getFormDataValueMap(formData: FormData): FormDataValueMap {
     quantity: formData.get("quantity"),
     description: formData.get("description"),
     inStock: formData.get("inStock"),
+    hasDial: formData.get("hasDial"),
     existingImageUrls: formData.get("existingImageUrls"),
   };
 }
@@ -598,6 +614,7 @@ export function parseInventoryMultipartPayload(formData: FormData): FormParseRes
     quantity: values.quantity,
     description: values.description,
     inStock: values.inStock,
+    hasDial: values.hasDial,
     imageUrls: parseExistingImageUrls(values.existingImageUrls),
   });
 
@@ -850,8 +867,9 @@ export async function createInventoryItem(
         product_type,
         quantity,
         description,
-        in_stock
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        in_stock,
+        has_dial
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         model.id,
         model.modelNo,
@@ -863,6 +881,7 @@ export async function createInventoryItem(
         payload.quantity,
         toNullableText(payload.description),
         payload.inStock ? 1 : 0,
+        payload.hasDial ? 1 : 0,
       ],
     );
 
@@ -921,7 +940,8 @@ export async function updateInventoryItem(
          product_type = ?,
          quantity = ?,
          description = ?,
-         in_stock = ?
+         in_stock = ?,
+         has_dial = ?
        WHERE id = ?`,
       [
         model.id,
@@ -934,6 +954,7 @@ export async function updateInventoryItem(
         payload.quantity,
         toNullableText(payload.description),
         payload.inStock ? 1 : 0,
+        payload.hasDial ? 1 : 0,
         id,
       ],
     );

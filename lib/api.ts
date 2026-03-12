@@ -25,6 +25,7 @@ export interface Product {
   color: string;
   caliber: string;
   inStock: boolean;
+  hasDial: boolean;
   createdAt: string;
   updatedAt: string;
   images: ProductImage[];
@@ -41,6 +42,7 @@ export interface ProductPayload {
   color: string;
   caliber: string;
   inStock: boolean;
+  hasDial: boolean;
   images: UploadedImage[];
 }
 
@@ -50,6 +52,7 @@ export interface ProductFilters {
   color?: string;
   caliber?: string;
   inStock?: InStockFilter;
+  hasDial?: InStockFilter;
   quantityCompare?: QuantityCompareFilter;
   quantityValue?: number;
   page?: number;
@@ -182,6 +185,7 @@ function buildInventoryFormData(payload: ProductPayload, imageFiles: File[]): Fo
   formData.set("quantity", payload.quantity ?? "");
   formData.set("description", payload.description ?? "");
   formData.set("inStock", payload.inStock ? "true" : "false");
+  formData.set("hasDial", payload.hasDial ? "true" : "false");
   formData.set(
     "existingImageUrls",
     JSON.stringify(payload.images.map((image) => image.imageUrl)),
@@ -232,6 +236,10 @@ export async function getProducts(filters: ProductFilters): Promise<PaginatedPro
 
   if (filters.inStock && filters.inStock !== "all") {
     params.set("inStock", filters.inStock);
+  }
+
+  if (filters.hasDial && filters.hasDial !== "all") {
+    params.set("hasDial", filters.hasDial);
   }
 
   if (filters.quantityCompare) {

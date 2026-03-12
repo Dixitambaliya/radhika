@@ -13,7 +13,6 @@ import {
   Switch,
   Tab,
   Tabs,
-  Textarea,
 } from "@heroui/react";
 import ImageUploader from "@/components/ImageUploader";
 import {
@@ -51,6 +50,7 @@ const EMPTY_FORM: ProductPayload = {
   color: "",
   caliber: "",
   inStock: true,
+  hasDial: false,
   images: [],
 };
 
@@ -405,7 +405,7 @@ export default function ProductCreatePage() {
         caliber: caliber.caliberName,
         type: form.type.trim(),
         quantity: form.quantity.trim(),
-        description: form.description.trim(),
+        description: "",
       });
 
       appToast("success", {
@@ -1139,6 +1139,9 @@ export default function ProductCreatePage() {
             <Chip color={form.inStock ? "success" : "danger"} variant="flat">
               {form.inStock ? "In Stock" : "Out of Stock"}
             </Chip>
+            <Chip color={form.hasDial ? "secondary" : "default"} variant="flat">
+              {form.hasDial ? "Dial" : "No Dial"}
+            </Chip>
             <Chip variant="flat">{form.images.length} image(s)</Chip>
             <Chip variant="flat" color={isMetadataLoading ? "warning" : "success"}>
               {isMetadataLoading
@@ -1269,27 +1272,26 @@ export default function ProductCreatePage() {
                 </Autocomplete>
               </div>
 
-              <div className="flex items-center gap-3">
-                <Switch
-                  isSelected={form.inStock}
-                  onValueChange={(value) => setForm((current) => ({ ...current, inStock: value }))}
-                  size="md"
-                  color="success"
-                />
-                <span className="text-sm font-medium text-slate-700">In Stock</span>
+              <div className="flex flex-wrap items-center gap-6">
+                <div className="flex items-center gap-3">
+                  <Switch
+                    isSelected={form.inStock}
+                    onValueChange={(value) => setForm((current) => ({ ...current, inStock: value }))}
+                    size="md"
+                    color="success"
+                  />
+                  <span className="text-sm font-medium text-slate-700">In Stock</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Switch
+                    isSelected={form.hasDial}
+                    onValueChange={(value) => setForm((current) => ({ ...current, hasDial: value }))}
+                    size="md"
+                    color="secondary"
+                  />
+                  <span className="text-sm font-medium text-slate-700">Dial Available</span>
+                </div>
               </div>
-
-              <Textarea
-                variant="bordered"
-                label="Description"
-                minRows={4}
-                placeholder="Add product notes..."
-                value={form.description}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, description: event.target.value }))
-                }
-                classNames={inputStyles}
-              />
 
               <ImageUploader
                 images={form.images}

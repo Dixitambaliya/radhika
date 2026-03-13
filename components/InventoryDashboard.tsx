@@ -158,22 +158,13 @@ type FileSystemDirectoryHandleLike = {
   getFileHandle: (name: string, options: { create: boolean }) => Promise<FileSystemFileHandleLike>;
 };
 
-type FilePickerAcceptTypeLike = {
-  description?: string;
-  accept: Record<string, string[]>;
-};
-
-type SaveFilePickerOptionsLike = {
-  suggestedName?: string;
-  types?: FilePickerAcceptTypeLike[];
-  excludeAcceptAllOption?: boolean;
-};
-
 type WindowWithDirectoryPicker = Window & {
   showDirectoryPicker?: () => Promise<FileSystemDirectoryHandleLike>;
-  showSaveFilePicker?: (
-    options?: SaveFilePickerOptionsLike,
-  ) => Promise<FileSystemFileHandleLike>;
+};
+
+type DownloadQueueItem = {
+  imageUrl: string;
+  fileNameBase: string;
 };
 
 function sanitizeFileNamePart(value: string): string {
@@ -235,8 +226,12 @@ export default function InventoryDashboard() {
   const [previewImageIndex, setPreviewImageIndex] = useState(0);
   const [downloadCandidate, setDownloadCandidate] = useState<Product | null>(null);
   const [selectedDownloadImageIds, setSelectedDownloadImageIds] = useState<number[]>([]);
+  const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
   const [downloadingImages, setDownloadingImages] = useState(false);
   const editRequestRef = useRef(0);
+  const selectAllDownloadCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const selectAllProductsCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const selectAllProductsTableCheckboxRef = useRef<HTMLInputElement | null>(null);
 
   const [lookupTab, setLookupTab] = useState<"models" | "colors" | "calibers">("models");
   const [models, setModels] = useState<ProductModel[]>([]);
@@ -595,8 +590,50 @@ export default function InventoryDashboard() {
     }
 
     const selectedIds = new Set(selectedDownloadImageIds);
-    return downloadCandidate.images.filter((image) => selectedIds.has(image.id));
+    return downloadCandidate.images
+      .map((image, index) => ({
+        image,
+        displayIndex: index + 1,
+      }))
+      .filter(({ image }) => selectedIds.has(image.id));
   }, [downloadCandidate, selectedDownloadImageIds]);
+
+  const allDownloadImagesSelected =
+    !!downloadCandidate &&
+    downloadCandidate.images.length > 0 &&
+    selectedDownloadImages.length === downloadCandidate.images.length;
+  const someDownloadImagesSelected =
+    selectedDownloadImages.length > 0 && !allDownloadImagesSelected;
+  const selectedProducts = useMemo(() => {
+    const selectedIds = new Set(selectedProductIds);
+    return products.filter((product) => selectedIds.has(product.id));
+  }, [products, selectedProductIds]);
+  const allVisibleProductsSelected = products.length > 0 && selectedProducts.length === products.length;
+  const someVisibleProductsSelected =
+    selectedProducts.length > 0 && !allVisibleProductsSelected;
+
+  useEffect(() => {
+    if (selectAllDownloadCheckboxRef.current) {
+      selectAllDownloadCheckboxRef.current.indeterminate = someDownloadImagesSelected;
+    }
+  }, [someDownloadImagesSelected]);
+
+  useEffect(() => {
+    if (selectAllProductsCheckboxRef.current) {
+      selectAllProductsCheckboxRef.current.indeterminate = someVisibleProductsSelected;
+    }
+    if (selectAllProductsTableCheckboxRef.current) {
+      selectAllProductsTableCheckboxRef.current.indeterminate = someVisibleProductsSelected;
+    }
+  }, [someVisibleProductsSelected]);
+
+  useEffect(() => {
+    const visibleProductIds = new Set(products.map((product) => product.id));
+    setSelectedProductIds((current) => {
+      const next = current.filter((id) => visibleProductIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [products]);
 
   function openPreview(product: Product, showMissingToast = true) {
     if (!product.images.length) {
@@ -626,10 +663,61 @@ export default function InventoryDashboard() {
     setSelectedDownloadImageIds(product.images.map((image) => image.id));
   }
 
+  function toggleAllDownloadImages() {
+    if (!downloadCandidate) {
+      return;
+    }
+
+    const allImageIds = downloadCandidate.images.map((image) => image.id);
+    setSelectedDownloadImageIds((current) => {
+      const allSelected = allImageIds.every((imageId) => current.includes(imageId));
+      return allSelected ? [] : allImageIds;
+    });
+  }
+
   function toggleDownloadImage(imageId: number) {
     setSelectedDownloadImageIds((current) =>
       current.includes(imageId) ? current.filter((id) => id !== imageId) : [...current, imageId],
     );
+  }
+
+  function toggleProductSelection(productId: number) {
+    setSelectedProductIds((current) =>
+      current.includes(productId) ? current.filter((id) => id !== productId) : [...current, productId],
+    );
+  }
+
+  function toggleAllVisibleProducts() {
+    const visibleProductIds = products.map((product) => product.id);
+    setSelectedProductIds((current) => {
+      const allSelected = visibleProductIds.length > 0 && visibleProductIds.every((id) => current.includes(id));
+      return allSelected ? [] : visibleProductIds;
+    });
+  }
+
+  async function saveDownloadQueue(entries: DownloadQueueItem[]) {
+    const pickerWindow = window as WindowWithDirectoryPicker;
+    if (!pickerWindow.showDirectoryPicker) {
+      throw new Error("This browser does not support folder selection. Please use Chrome or Edge for bulk image download.");
+    }
+
+    const directoryHandle = await pickerWindow.showDirectoryPicker();
+
+    for (let index = 0; index < entries.length; index += 1) {
+      const entry = entries[index];
+      const response = await fetch(entry.imageUrl);
+      if (!response.ok) {
+        throw new Error(`Failed to download image ${index + 1}.`);
+      }
+
+      const blob = await response.blob();
+      const extension = inferFileExtension(entry.imageUrl, blob.type);
+      const fileName = `${entry.fileNameBase}.${extension}`;
+      const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    }
   }
 
   async function downloadSelectedImages() {
@@ -648,88 +736,18 @@ export default function InventoryDashboard() {
     setDownloadingImages(true);
 
     try {
-      const pickerWindow = window as WindowWithDirectoryPicker;
       const modelSlug = sanitizeFileNamePart(downloadCandidate.modelNo) || `product-${downloadCandidate.id}`;
-      const mimeToExtensions: Record<string, string[]> = {
-        "image/jpeg": [".jpg", ".jpeg"],
-        "image/png": [".png"],
-        "image/webp": [".webp"],
-      };
-
-      if (pickerWindow.showDirectoryPicker) {
-        const directoryHandle = await pickerWindow.showDirectoryPicker();
-
-        for (let index = 0; index < selectedDownloadImages.length; index += 1) {
-          const image = selectedDownloadImages[index];
-          const response = await fetch(image.imageUrl);
-          if (!response.ok) {
-            throw new Error(`Failed to download image ${index + 1}.`);
-          }
-
-          const blob = await response.blob();
-          const extension = inferFileExtension(image.imageUrl, blob.type);
-          const fileName = `${modelSlug}-${String(index + 1).padStart(2, "0")}.${extension}`;
-          const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
-          const writable = await fileHandle.createWritable();
-          await writable.write(blob);
-          await writable.close();
-        }
-      } else if (pickerWindow.showSaveFilePicker) {
-        for (let index = 0; index < selectedDownloadImages.length; index += 1) {
-          const image = selectedDownloadImages[index];
-          const response = await fetch(image.imageUrl);
-          if (!response.ok) {
-            throw new Error(`Failed to download image ${index + 1}.`);
-          }
-
-          const blob = await response.blob();
-          const extension = inferFileExtension(image.imageUrl, blob.type);
-          const fileName = `${modelSlug}-${String(index + 1).padStart(2, "0")}.${extension}`;
-          const saveHandle = await pickerWindow.showSaveFilePicker({
-            suggestedName: fileName,
-            excludeAcceptAllOption: false,
-            types: [
-              {
-                description: "Image file",
-                accept: {
-                  [blob.type || "image/*"]: mimeToExtensions[blob.type] ?? [`.${extension}`],
-                },
-              },
-            ],
-          });
-
-          const writable = await saveHandle.createWritable();
-          await writable.write(blob);
-          await writable.close();
-        }
-      } else {
-        for (let index = 0; index < selectedDownloadImages.length; index += 1) {
-          const image = selectedDownloadImages[index];
-          const response = await fetch(image.imageUrl);
-          if (!response.ok) {
-            throw new Error(`Failed to download image ${index + 1}.`);
-          }
-
-          const blob = await response.blob();
-          const extension = inferFileExtension(image.imageUrl, blob.type);
-          const fileName = `${modelSlug}-${String(index + 1).padStart(2, "0")}.${extension}`;
-          const objectUrl = URL.createObjectURL(blob);
-          const anchor = document.createElement("a");
-          anchor.href = objectUrl;
-          anchor.download = fileName;
-          anchor.rel = "noopener";
-          document.body.append(anchor);
-          anchor.click();
-          anchor.remove();
-          URL.revokeObjectURL(objectUrl);
-        }
-
-        appToast("info", {
-          title: "Browser fallback used",
-          description:
-            "Folder picker is unavailable in this browser. Files were downloaded using standard browser download.",
+      const sequencePadLength = Math.max(2, String(downloadCandidate.images.length).length);
+      const entries: DownloadQueueItem[] = [];
+      for (let index = 0; index < selectedDownloadImages.length; index += 1) {
+        const { image, displayIndex } = selectedDownloadImages[index];
+        entries.push({
+          imageUrl: image.imageUrl,
+          fileNameBase: `${modelSlug}-${String(displayIndex).padStart(sequencePadLength, "0")}`,
         });
       }
+
+      await saveDownloadQueue(entries);
 
       appToast("success", {
         title: "Download complete",
@@ -737,6 +755,71 @@ export default function InventoryDashboard() {
       });
       setDownloadCandidate(null);
       setSelectedDownloadImageIds([]);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        appToast("info", {
+          title: "Download canceled",
+          description: "No files were downloaded.",
+        });
+      } else {
+        appToast("error", {
+          title: "Download failed",
+          description: error instanceof Error ? error.message : "Unable to download images.",
+        });
+      }
+    } finally {
+      setDownloadingImages(false);
+    }
+  }
+
+  async function downloadSelectedProductsImages() {
+    if (!selectedProducts.length) {
+      appToast("warning", {
+        title: "Select products",
+        description: "Select at least one product from the list to download its images.",
+      });
+      return;
+    }
+
+    const totalImageCount = selectedProducts.reduce((sum, product) => sum + product.images.length, 0);
+    if (!totalImageCount) {
+      appToast("warning", {
+        title: "No images",
+        description: "The selected products do not have images to download.",
+      });
+      return;
+    }
+
+    setDownloadingImages(true);
+
+    try {
+      const globalPadLength = Math.max(2, String(totalImageCount).length);
+      let globalIndex = 1;
+      const entries: DownloadQueueItem[] = [];
+
+      for (let productIndex = 0; productIndex < selectedProducts.length; productIndex += 1) {
+        const product = selectedProducts[productIndex];
+        const modelSlug = sanitizeFileNamePart(product.modelNo) || `product-${product.id}`;
+        const productPadLength = Math.max(2, String(product.images.length).length);
+
+        for (let imageIndex = 0; imageIndex < product.images.length; imageIndex += 1) {
+          const image = product.images[imageIndex];
+          entries.push({
+            imageUrl: image.imageUrl,
+            fileNameBase: `${String(globalIndex).padStart(globalPadLength, "0")}-${modelSlug}-${String(
+              imageIndex + 1,
+            ).padStart(productPadLength, "0")}`,
+          });
+          globalIndex += 1;
+        }
+      }
+
+      await saveDownloadQueue(entries);
+
+      appToast("success", {
+        title: "Download complete",
+        description: `${entries.length} image(s) saved from ${selectedProducts.length} product(s).`,
+      });
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") {
         appToast("info", {
@@ -1399,17 +1482,66 @@ export default function InventoryDashboard() {
               />
             </Tabs>
           </div>
+          <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white/85 p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+                <input
+                  ref={selectAllProductsCheckboxRef}
+                  type="checkbox"
+                  checked={allVisibleProductsSelected}
+                  onChange={toggleAllVisibleProducts}
+                  className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                />
+                Select all in this list
+              </label>
+              <Chip size="sm" variant="flat" color="primary">
+                {selectedProducts.length} selected
+              </Chip>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="flat"
+                isDisabled={!selectedProducts.length || downloadingImages}
+                onClick={() => setSelectedProductIds([])}
+              >
+                Clear Selection
+              </Button>
+              <Button
+                size="sm"
+                color="secondary"
+                isDisabled={!selectedProducts.length}
+                isLoading={downloadingImages}
+                startContent={downloadingImages ? undefined : <DownloadIcon />}
+                onClick={() => {
+                  void downloadSelectedProductsImages();
+                }}
+              >
+                Download Selected Photos
+              </Button>
+            </div>
+          </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-slate-50/60">
             <Table
               aria-label="Inventory products table"
               removeWrapper
               classNames={{
-                table: "min-w-[1080px] table-fixed",
+                table: "min-w-[1140px] table-fixed",
               }}
 
             >
               <TableHeader className="mt-10">
+                <TableColumn className="w-14 text-center">
+                  <input
+                    ref={selectAllProductsTableCheckboxRef}
+                    type="checkbox"
+                    aria-label="Select all products in this list"
+                    checked={allVisibleProductsSelected}
+                    onChange={toggleAllVisibleProducts}
+                    className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                  />
+                </TableColumn>
                 <TableColumn className="text-left">MODEL</TableColumn>
                 <TableColumn className="text-left">TYPE</TableColumn>
                 <TableColumn className="text-left">QUANTITY</TableColumn>
@@ -1429,6 +1561,16 @@ export default function InventoryDashboard() {
                     className="group cursor-pointer hover:bg-slate-100/50"
                     onClick={() => openPreview(product, false)}
                   >
+                    <TableCell className="text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${product.modelNo}`}
+                        checked={selectedProductIds.includes(product.id)}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={() => toggleProductSelection(product.id)}
+                        className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                      />
+                    </TableCell>
                     <TableCell className="font-semibold text-slate-900">{product.modelNo}</TableCell>
                     <TableCell>{product.type || "-"}</TableCell>
                     <TableCell>{product.quantity}</TableCell>
@@ -1852,27 +1994,33 @@ export default function InventoryDashboard() {
           <ModalBody className="space-y-3 overflow-y-auto">
             {downloadCandidate && (
               <>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    onClick={() =>
-                      setSelectedDownloadImageIds(downloadCandidate.images.map((image) => image.id))
-                    }
-                  >
-                    Select All
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    onClick={() => setSelectedDownloadImageIds([])}
-                  >
-                    Clear
-                  </Button>
-                  <Chip size="sm" variant="flat" color="primary">
-                    {selectedDownloadImageIds.length} selected
-                  </Chip>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+                    <input
+                      ref={selectAllDownloadCheckboxRef}
+                      type="checkbox"
+                      checked={allDownloadImagesSelected}
+                      onChange={toggleAllDownloadImages}
+                      className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                    />
+                    Select all
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      onClick={() => setSelectedDownloadImageIds([])}
+                    >
+                      Clear
+                    </Button>
+                    <Chip size="sm" variant="flat" color="primary">
+                      {selectedDownloadImages.length} selected
+                    </Chip>
+                  </div>
                 </div>
+                <p className="text-xs text-slate-500">
+                  Downloads keep the same sequence as the image order shown here.
+                </p>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {downloadCandidate.images.map((image, index) => {
@@ -1918,13 +2066,14 @@ export default function InventoryDashboard() {
             </Button>
             <Button
               color="secondary"
+              isDisabled={!selectedDownloadImages.length}
               isLoading={downloadingImages}
               startContent={downloadingImages ? undefined : <DownloadIcon />}
               onClick={() => {
                 void downloadSelectedImages();
               }}
             >
-              Download Selected
+              {allDownloadImagesSelected ? "Download All" : "Download Selected"}
             </Button>
           </ModalFooter>
         </ModalContent>

@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import {
-  getAuthCookieName,
+  getAuthTokenTtlSeconds,
   getConfiguredAdminCredentials,
   isValidLogin,
   issueAuthToken,
-  shouldUseSecureCookies,
 } from "@/lib/auth";
 
 type LoginBody = {
@@ -46,15 +45,14 @@ export async function POST(request: Request) {
 
     const token = await issueAuthToken(username);
 
-    const response = NextResponse.json({ success: true });
-    response.cookies.set(getAuthCookieName(), token, {
-      httpOnly: true,
-      secure: shouldUseSecureCookies(),
-      sameSite: "lax",
-      path: "/",
+    return NextResponse.json({
+      success: true,
+      token,
+      expiresIn: getAuthTokenTtlSeconds(),
+      user: {
+        username,
+      },
     });
-
-    return response;
   } catch (error) {
     console.error("Login failed", error);
     return NextResponse.json({ error: "Login failed." }, { status: 500 });

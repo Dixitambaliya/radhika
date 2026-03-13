@@ -1,4 +1,27 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import {
+  buildCurrentInventoryImageRowsSql,
+  buildDeleteInventoryImagesByIdsSql,
+  buildDeleteInventoryImagesByProductIdSql,
+  buildDeleteProductByIdSql,
+  buildInsertInventoryImageSql,
+  buildInsertProductSql,
+  buildInventoryByIdSql,
+  buildInventoryCountSql,
+  buildInventoryImageRowsByProductIdsSql,
+  buildInventoryListSql,
+  buildListInventoryModelsSql,
+  buildUpdateInventoryImageModelNoSql,
+  buildUpdateProductSql,
+} from "@/db/queries/inventory";
+import {
+  buildAddInventoryColumnSql,
+  buildImportLegacyInventoryImagesSql,
+  buildInventoryColumnExistsSql,
+  buildInventoryImagesSql,
+  buildInventoryTableExistsSql,
+  buildNormalizeStorageTypeSql,
+} from "@/db/schema/inventory";
 import { db } from "@/lib/db";
 import { getImagekitClient } from "@/lib/imagekit";
 import {
@@ -231,10 +254,7 @@ function mapInventory(rows: InventoryRow[], imageRows: InventoryImageRow[]): Inv
 
 async function tableExists(connection: PoolConnection, tableName: string): Promise<boolean> {
   const [rows] = await connection.query<ExistsRow[]>(
-    `SELECT COUNT(*) AS count
-     FROM information_schema.TABLES
-     WHERE TABLE_SCHEMA = DATABASE()
-       AND TABLE_NAME = ?`,
+    buildInventoryTableExistsSql(),
     [tableName],
   );
 
@@ -247,11 +267,7 @@ async function columnExists(
   columnName: string,
 ): Promise<boolean> {
   const [rows] = await connection.query<ColumnExistsRow[]>(
-    `SELECT COUNT(*) AS count
-     FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE()
-       AND TABLE_NAME = ?
-       AND COLUMN_NAME = ?`,
+    buildInventoryColumnExistsSql(),
     [tableName, columnName],
   );
 
@@ -273,76 +289,68 @@ export async function ensureInventorySchema(): Promise<void> {
     const connection = await db.getConnection();
 
     try {
-      await connection.query(`
-        CREATE TABLE IF NOT EXISTS ${INVENTORY_IMAGES_TABLE} (
-          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-          product_id BIGINT NOT NULL,
-          model_no VARCHAR(120) NOT NULL,
-          image_url TEXT NOT NULL,
-          storage_type VARCHAR(16) NOT NULL DEFAULT 'url',
-          mime_type VARCHAR(64) NULL,
-          original_file_name VARCHAR(255) NULL,
-          image_blob LONGBLOB NULL,
-          checksum_sha256 CHAR(64) NULL,
-          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          PRIMARY KEY (id),
-          KEY idx_${INVENTORY_IMAGES_TABLE}_product_id (product_id),
-          KEY idx_${INVENTORY_IMAGES_TABLE}_checksum (checksum_sha256)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
+      await connection.query(buildInventoryImagesSql(INVENTORY_IMAGES_TABLE));
 
       if (!(await columnExists(connection, INVENTORY_IMAGES_TABLE, "storage_type"))) {
         await connection.query(
-          `ALTER TABLE ${INVENTORY_IMAGES_TABLE}
-           ADD COLUMN storage_type VARCHAR(16) NOT NULL DEFAULT 'url' AFTER image_url`,
+          buildAddInventoryColumnSql(
+            INVENTORY_IMAGES_TABLE,
+            "storage_type VARCHAR(16) NOT NULL DEFAULT 'url'",
+            "image_url",
+          ),
         );
       }
 
       if (!(await columnExists(connection, INVENTORY_IMAGES_TABLE, "mime_type"))) {
         await connection.query(
-          `ALTER TABLE ${INVENTORY_IMAGES_TABLE}
-           ADD COLUMN mime_type VARCHAR(64) NULL AFTER storage_type`,
+          buildAddInventoryColumnSql(
+            INVENTORY_IMAGES_TABLE,
+            "mime_type VARCHAR(64) NULL",
+            "storage_type",
+          ),
         );
       }
 
       if (!(await columnExists(connection, INVENTORY_IMAGES_TABLE, "original_file_name"))) {
         await connection.query(
-          `ALTER TABLE ${INVENTORY_IMAGES_TABLE}
-           ADD COLUMN original_file_name VARCHAR(255) NULL AFTER mime_type`,
+          buildAddInventoryColumnSql(
+            INVENTORY_IMAGES_TABLE,
+            "original_file_name VARCHAR(255) NULL",
+            "mime_type",
+          ),
         );
       }
 
       if (!(await columnExists(connection, INVENTORY_IMAGES_TABLE, "image_blob"))) {
         await connection.query(
-          `ALTER TABLE ${INVENTORY_IMAGES_TABLE}
-           ADD COLUMN image_blob LONGBLOB NULL AFTER original_file_name`,
+          buildAddInventoryColumnSql(
+            INVENTORY_IMAGES_TABLE,
+            "image_blob LONGBLOB NULL",
+            "original_file_name",
+          ),
         );
       }
 
       if (!(await columnExists(connection, INVENTORY_IMAGES_TABLE, "checksum_sha256"))) {
         await connection.query(
-          `ALTER TABLE ${INVENTORY_IMAGES_TABLE}
-           ADD COLUMN checksum_sha256 CHAR(64) NULL AFTER image_blob`,
+          buildAddInventoryColumnSql(
+            INVENTORY_IMAGES_TABLE,
+            "checksum_sha256 CHAR(64) NULL",
+            "image_blob",
+          ),
         );
       }
 
-      await connection.query(
-        `UPDATE ${INVENTORY_IMAGES_TABLE}
-         SET storage_type = 'url'
-         WHERE storage_type IS NULL OR storage_type = ''`,
-      );
+      await connection.query(buildNormalizeStorageTypeSql(INVENTORY_IMAGES_TABLE));
 
       const hasLegacyImageTable = await tableExists(connection, LEGACY_PRODUCT_IMAGES_TABLE);
       if (hasLegacyImageTable) {
         await connection.query(
-          `INSERT INTO ${INVENTORY_IMAGES_TABLE} (product_id, model_no, image_url)
-           SELECT legacy.product_id, p.model_no, legacy.image_url
-           FROM ${LEGACY_PRODUCT_IMAGES_TABLE} legacy
-           JOIN ${PRODUCTS_TABLE} p ON p.id = legacy.product_id
-           LEFT JOIN ${INVENTORY_IMAGES_TABLE} current
-             ON current.product_id = legacy.product_id
-            AND current.image_url = legacy.image_url
-           WHERE current.id IS NULL`,
+          buildImportLegacyInventoryImagesSql(
+            INVENTORY_IMAGES_TABLE,
+            LEGACY_PRODUCT_IMAGES_TABLE,
+            PRODUCTS_TABLE,
+          ),
         );
       }
 
@@ -366,13 +374,7 @@ async function getImageRowsForProductIds(productIds: number[]): Promise<Inventor
 
   const placeholders = productIds.map(() => "?").join(", ");
   const [rows] = await db.query<InventoryImageRow[]>(
-    `SELECT
-        id,
-        product_id AS productId,
-        image_url AS imageUrl
-     FROM ${INVENTORY_IMAGES_TABLE}
-     WHERE product_id IN (${placeholders})
-     ORDER BY id DESC`,
+    buildInventoryImageRowsByProductIdsSql(INVENTORY_IMAGES_TABLE, placeholders),
     productIds,
   );
 
@@ -443,8 +445,7 @@ export async function listInventory(filters: InventoryListFilters): Promise<Inve
   }
 
   const [countRows] = await db.query<CountRow[]>(
-    `SELECT COUNT(*) AS totalItems
-     FROM ${PRODUCTS_TABLE} p${whereSql}`,
+    buildInventoryCountSql(PRODUCTS_TABLE, whereSql),
     whereParams,
   );
 
@@ -454,9 +455,7 @@ export async function listInventory(filters: InventoryListFilters): Promise<Inve
   const offset = (page - 1) * pageSize;
 
   const [rows] = await db.query<InventoryRow[]>(
-    `${PRODUCT_SELECT_SQL}${whereSql}
-     ORDER BY p.updated_at DESC, p.id DESC
-     LIMIT ? OFFSET ?`,
+    buildInventoryListSql(PRODUCT_SELECT_SQL, whereSql),
     [...whereParams, pageSize, offset],
   );
 
@@ -480,7 +479,7 @@ export async function getInventoryById(id: number): Promise<InventoryItem | null
   await ensureInventorySchema();
 
   const [rows] = await db.query<InventoryRow[]>(
-    `${PRODUCT_SELECT_SQL} WHERE p.id = ?`,
+    buildInventoryByIdSql(PRODUCT_SELECT_SQL),
     [id],
   );
 
@@ -749,11 +748,7 @@ async function materializeDesiredImageUrls(
   preparedUploads: PreparedInventoryImageUpload[],
 ): Promise<Array<{ id: number; imageUrl: string }>> {
   const [currentImageRows] = await connection.query<InventoryImageStorageRow[]>(
-    `SELECT
-        id,
-        image_url AS imageUrl
-     FROM ${INVENTORY_IMAGES_TABLE}
-     WHERE product_id = ?`,
+    buildCurrentInventoryImageRowsSql(INVENTORY_IMAGES_TABLE),
     [productId],
   );
 
@@ -777,12 +772,7 @@ async function materializeDesiredImageUrls(
     }
 
     const [insertResult] = await connection.query<ResultSetHeader>(
-      `INSERT INTO ${INVENTORY_IMAGES_TABLE} (
-        product_id,
-        model_no,
-        image_url,
-        storage_type
-      ) VALUES (?, ?, ?, 'url')`,
+      buildInsertInventoryImageSql(INVENTORY_IMAGES_TABLE),
       [productId, modelNo, desiredUrl],
     );
     currentByUrl.set(desiredUrl, {
@@ -809,12 +799,7 @@ async function materializeDesiredImageUrls(
     }
 
     const [insertResult] = await connection.query<ResultSetHeader>(
-      `INSERT INTO ${INVENTORY_IMAGES_TABLE} (
-        product_id,
-        model_no,
-        image_url,
-        storage_type
-      ) VALUES (?, ?, ?, 'url')`,
+      buildInsertInventoryImageSql(INVENTORY_IMAGES_TABLE),
       [productId, modelNo, desiredUrl],
     );
     currentByUrl.set(desiredUrl, {
@@ -831,8 +816,7 @@ async function materializeDesiredImageUrls(
   if (idsToDelete.length) {
     const placeholders = idsToDelete.map(() => "?").join(", ");
     await connection.query(
-      `DELETE FROM ${INVENTORY_IMAGES_TABLE}
-       WHERE id IN (${placeholders})`,
+      buildDeleteInventoryImagesByIdsSql(INVENTORY_IMAGES_TABLE, placeholders),
       idsToDelete,
     );
   }
@@ -857,19 +841,7 @@ export async function createInventoryItem(
     const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
 
     const [insertResult] = await connection.query<ResultSetHeader>(
-      `INSERT INTO ${PRODUCTS_TABLE} (
-        model_id,
-        model_no,
-        color_id,
-        color,
-        caliber_id,
-        caliber,
-        product_type,
-        quantity,
-        description,
-        in_stock,
-        has_dial
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      buildInsertProductSql(PRODUCTS_TABLE),
       [
         model.id,
         model.modelNo,
@@ -929,20 +901,7 @@ export async function updateInventoryItem(
     const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
 
     const [updateResult] = await connection.query<ResultSetHeader>(
-      `UPDATE ${PRODUCTS_TABLE}
-       SET
-         model_id = ?,
-         model_no = ?,
-         color_id = ?,
-         color = ?,
-         caliber_id = ?,
-         caliber = ?,
-         product_type = ?,
-         quantity = ?,
-         description = ?,
-         in_stock = ?,
-         has_dial = ?
-       WHERE id = ?`,
+      buildUpdateProductSql(PRODUCTS_TABLE),
       [
         model.id,
         model.modelNo,
@@ -967,9 +926,7 @@ export async function updateInventoryItem(
 
     await materializeDesiredImageUrls(connection, id, model.modelNo, payload.imageUrls, preparedUploads);
     await connection.query(
-      `UPDATE ${INVENTORY_IMAGES_TABLE}
-       SET model_no = ?
-       WHERE product_id = ?`,
+      buildUpdateInventoryImageModelNoSql(INVENTORY_IMAGES_TABLE),
       [model.modelNo, id],
     );
 
@@ -990,13 +947,12 @@ export async function updateInventoryItem(
 export async function deleteInventoryItem(id: number): Promise<boolean> {
   await ensureInventorySchema();
   await db.query(
-    `DELETE FROM ${INVENTORY_IMAGES_TABLE}
-     WHERE product_id = ?`,
+    buildDeleteInventoryImagesByProductIdSql(INVENTORY_IMAGES_TABLE),
     [id],
   );
 
   const [result] = await db.query<ResultSetHeader>(
-    `DELETE FROM ${PRODUCTS_TABLE} WHERE id = ?`,
+    buildDeleteProductByIdSql(PRODUCTS_TABLE),
     [id],
   );
 
@@ -1007,12 +963,7 @@ export async function listInventoryModels(): Promise<Array<{ id: number; modelNo
   await ensureInventorySchema();
 
   const [rows] = await db.query<Array<RowDataPacket & { id: number; modelNo: string }>>(
-    `SELECT DISTINCT
-        p.model_id AS id,
-        p.model_no AS modelNo
-     FROM ${PRODUCTS_TABLE} p
-     WHERE TRIM(p.model_no) <> ''
-     ORDER BY p.model_no ASC`,
+    buildListInventoryModelsSql(PRODUCTS_TABLE),
   );
 
   return rows

@@ -1,3 +1,9 @@
+import {
+  buildLoginHref,
+  clearStoredAuthToken,
+  getStoredAuthToken,
+} from "@/lib/client-auth";
+
 export type InStockFilter = "all" | "true" | "false";
 export type QuantityCompareFilter = "lt" | "gt";
 export type LookupDataset = "models" | "colors" | "calibers";
@@ -145,8 +151,40 @@ export interface PaginatedNotesResponse {
   pagination: PaginationMeta;
 }
 
+export interface LoginResponse {
+  success: true;
+  token: string;
+  expiresIn: number;
+  user: {
+    username: string;
+  };
+}
+
 function isFormData(body: RequestInit["body"]): body is FormData {
   return typeof FormData !== "undefined" && body instanceof FormData;
+}
+
+function attachAuthorizationHeader(path: string, headers: Headers): void {
+  if (typeof window === "undefined" || headers.has("Authorization") || path === "/api/auth/login") {
+    return;
+  }
+
+  const token = getStoredAuthToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+}
+
+function handleUnauthorized(path: string): void {
+  if (typeof window === "undefined" || path === "/api/auth/login") {
+    return;
+  }
+
+  clearStoredAuthToken();
+
+  if (window.location.pathname !== "/login") {
+    window.location.assign(buildLoginHref(window.location.pathname));
+  }
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -158,6 +196,8 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
+  attachAuthorizationHeader(path, headers);
+
   const response = await fetch(path, {
     ...init,
     headers,
@@ -166,6 +206,9 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    if (response.status === 401) {
+      handleUnauthorized(path);
+    }
     const message = typeof data?.error === "string" ? data.error : "Request failed";
     throw new Error(message);
   }
@@ -440,10 +483,16 @@ export async function getLookupDataset(
   return requestJson<LookupDatasetItem[]>(`/api/lookups/${dataset}`, { signal });
 }
 
-export async function login(username: string, password: string): Promise<{ success: true }> {
-  return requestJson<{ success: true }>("/api/auth/login", {
+export async function login(username: string, password: string): Promise<LoginResponse> {
+  return requestJson<LoginResponse>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function logout(): Promise<void> {
+  await requestJson<{ success: true }>("/api/auth/logout", {
+    method: "POST",
   });
 }
 

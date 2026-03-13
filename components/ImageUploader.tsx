@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Button, Card, CardBody, Chip } from "@heroui/react";
 import { IKContext, IKUpload } from "imagekitio-react";
 import type { UploadedImage } from "@/lib/api";
+import { getStoredAuthToken } from "@/lib/client-auth";
 import { appToast } from "@/lib/toast";
 import { surfaceCardClassName } from "@/lib/ui-classes";
 
@@ -34,7 +35,10 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
   }, [isConfigured]);
 
   const authenticator = async () => {
-    const response = await fetch("/api/imagekit/auth");
+    const token = getStoredAuthToken();
+    const response = await fetch("/api/imagekit/auth", {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
     if (!response.ok) {
       appToast("error", {
         title: "Auth failed",

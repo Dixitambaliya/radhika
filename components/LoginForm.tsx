@@ -2,15 +2,14 @@
 
 import { FormEvent, useState } from "react";
 import { Button, Card, CardBody, CardHeader, Input } from "@heroui/react";
-import { useRouter } from "next/navigation";
-import { login } from "@/lib/api";
+import { useAuth } from "@/components/AuthProvider";
 
 interface LoginFormProps {
   nextPath: string;
 }
 
 export default function LoginForm({ nextPath }: LoginFormProps) {
-  const router = useRouter();
+  const { login } = useAuth();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -28,9 +27,7 @@ export default function LoginForm({ nextPath }: LoginFormProps) {
 
     setLoading(true);
     try {
-      await login(cleanedUsername, password);
-      router.replace(nextPath || "/dashboard");
-      router.refresh();
+      await login(cleanedUsername, password, nextPath);
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : "Login failed.");
     } finally {
@@ -82,4 +79,3 @@ export default function LoginForm({ nextPath }: LoginFormProps) {
     </div>
   );
 }
-

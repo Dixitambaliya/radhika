@@ -2,6 +2,13 @@
 
 Modern full-stack stock management app with Next.js, MySQL, ImageKit, and HeroUI.
 
+## Authentication
+
+- Admin login issues a JWT bearer token from `POST /api/auth/login`
+- The client stores the token in `localStorage` and sends it in the `Authorization` header
+- `POST /api/auth/logout` clears the current client session so the user must log in again on that device
+- Client auth state is derived directly from the stored JWT payload; there is no separate session endpoint
+
 ## Pages
 
 - `/products/new` add product model details and upload multiple images
@@ -19,6 +26,8 @@ Modern full-stack stock management app with Next.js, MySQL, ImageKit, and HeroUI
 
 ## APIs
 
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
 - `GET /api/products`
 - `POST /api/products`
 - `GET /api/products/:id`

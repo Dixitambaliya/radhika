@@ -1,8 +1,9 @@
 "use client";
 
-import { Avatar, Button, Card, CardBody, Chip } from "@heroui/react";
+import { Avatar, Button, Card, CardBody } from "@heroui/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/components/AuthProvider";
 import { surfaceCardClassName } from "@/lib/ui-classes";
 
 const navLinks = [
@@ -14,10 +15,18 @@ const navLinks = [
 
 export default function AppNavbar() {
   const pathname = usePathname();
+  const { isAuthenticated, logout, status, username } = useAuth();
 
-  if (pathname === "/login") {
+  if (pathname === "/login" || status !== "authenticated" || !isAuthenticated) {
     return null;
   }
+
+  const initials = username
+    ?.split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((segment) => segment[0]?.toUpperCase() ?? "")
+    .join("") || "AD";
 
   return (
     <>
@@ -30,15 +39,18 @@ export default function AppNavbar() {
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-300/80">
                 Projectus
               </p>
-              <p className="text-sm font-semibold text-white">Radhika Stock</p>
+              <p className="text-sm font-semibold text-white">{username ?? "Radhika Stock"}</p>
             </div>
-            <Chip
+            <Button
               size="sm"
               variant="flat"
-              classNames={{ base: "border border-white/20 bg-sky-500/20 text-sky-100" }}
+              className="border border-white/20 bg-sky-500/20 text-sky-100"
+              onClick={() => {
+                void logout();
+              }}
             >
-              372 Tasks
-            </Chip>
+              Logout
+            </Button>
           </div>
           <div className="grid grid-cols-3 gap-2">
             {navLinks.map((item) => {
@@ -76,12 +88,12 @@ export default function AppNavbar() {
               <div className="flex items-center gap-3 rounded-xl border border-sky-400/25 bg-white/5 p-3">
                 <Avatar
                   size="sm"
-                  name="ES"
+                  name={initials}
                   className="bg-gradient-to-br from-amber-300 to-rose-300 text-black"
                 />
                 <div className="leading-tight">
-                  <p className="text-sm font-semibold text-white">Emilie Simchenko</p>
-                  <p className="text-xs text-slate-400">Product Owner</p>
+                  <p className="text-sm font-semibold text-white">{username ?? "Administrator"}</p>
+                  <p className="text-xs text-slate-400">Authenticated session</p>
                 </div>
               </div>
             </div>
@@ -92,8 +104,17 @@ export default function AppNavbar() {
                 <p className="text-[11px] uppercase tracking-wide text-slate-400">Completed</p>
               </div>
               <div>
-                <p className="text-2xl font-semibold text-white">11</p>
-                <p className="text-[11px] uppercase tracking-wide text-slate-400">Open</p>
+                <Button
+                  size="sm"
+                  variant="flat"
+                  className="mt-1 border border-white/15 bg-white/10 text-white hover:bg-white/15"
+                  onClick={() => {
+                    void logout();
+                  }}
+                >
+                  Logout
+                </Button>
+                <p className="mt-2 text-[11px] uppercase tracking-wide text-slate-400">Session</p>
               </div>
             </div>
 

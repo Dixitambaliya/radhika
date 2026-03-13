@@ -1,4 +1,5 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { buildNotesSql } from "@/db/schema/notes";
 import { db } from "@/lib/db";
 import { ensureInventorySchema, listInventoryModels } from "@/lib/inventory";
 
@@ -68,17 +69,7 @@ export async function ensureNotesSchema(): Promise<void> {
 
   notesSchemaPromise = (async () => {
     await ensureInventorySchema();
-    await db.query(`
-      CREATE TABLE IF NOT EXISTS ${NOTES_TABLE} (
-        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-        model_number VARCHAR(120) NOT NULL,
-        description TEXT NOT NULL,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        PRIMARY KEY (id),
-        KEY idx_${NOTES_TABLE}_model_number (model_number),
-        KEY idx_${NOTES_TABLE}_created_at (created_at)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `);
+    await db.query(buildNotesSql(NOTES_TABLE));
     notesSchemaReady = true;
   })();
 

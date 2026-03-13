@@ -1,4 +1,32 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import {
+  buildAcquireLockSql,
+  buildInsertIgnoreLookupValueSql,
+  buildLookupRecordByIdSql,
+  buildLookupRecordByValueSql,
+  buildProductSelectSql,
+  buildReleaseLockSql,
+  buildUpdateLookupRecordByIdSql,
+} from "@/db/queries/products";
+import {
+  buildAddForeignKeySql,
+  buildAddHasDialColumnSql,
+  buildAddIndexSql,
+  buildAddNullableBigIntColumnSql,
+  buildAddProductTypeColumnSql,
+  buildBackfillLookupIdSql,
+  buildBackfillLookupValuesSql,
+  buildDropIndexSql,
+  buildHasColumnSql,
+  buildHasForeignKeySql,
+  buildProductCalibersSql,
+  buildProductColorsSql,
+  buildProductImagesSql,
+  buildProductModelsSql,
+  buildProductsSql,
+  buildShowIndexesForColumnSql,
+  buildShowUniqueIndexesForColumnSql,
+} from "@/db/schema/products";
 import { db } from "@/lib/db";
 
 export const PRODUCTS_TABLE = "stock_products";
@@ -34,26 +62,11 @@ type ParseResult =
 let schemaReady = false;
 let schemaPromise: Promise<void> | null = null;
 
-export const PRODUCT_SELECT_SQL = `
-  SELECT
-    p.id,
-    p.model_id AS modelId,
-    p.model_no AS modelNo,
-    p.color_id AS colorId,
-    p.caliber_id AS caliberId,
-    p.product_type AS type,
-    p.quantity,
-    p.description,
-    COALESCE(c.color_name, p.color) AS color,
-    COALESCE(cb.caliber_name, p.caliber) AS caliber,
-    p.in_stock AS inStock,
-    p.has_dial AS hasDial,
-    p.created_at AS createdAt,
-    p.updated_at AS updatedAt
-  FROM ${PRODUCTS_TABLE} p
-  LEFT JOIN ${PRODUCT_COLORS_TABLE} c ON c.id = p.color_id
-  LEFT JOIN ${PRODUCT_CALIBERS_TABLE} cb ON cb.id = p.caliber_id
-`;
+export const PRODUCT_SELECT_SQL = buildProductSelectSql(
+  PRODUCTS_TABLE,
+  PRODUCT_COLORS_TABLE,
+  PRODUCT_CALIBERS_TABLE,
+);
 
 type IndexRow = RowDataPacket & {
   Key_name: string;
@@ -162,7 +175,7 @@ async function withAdvisoryLock<T>(
   action: () => Promise<T>,
 ): Promise<T> {
   const [lockRows] = await connection.query<LockStatusRow[]>(
-    "SELECT GET_LOCK(?, ?) AS lockStatus",
+    buildAcquireLockSql(),
     [lockName, SCHEMA_LOCK_WAIT_SECONDS],
   );
 
@@ -174,7 +187,7 @@ async function withAdvisoryLock<T>(
     return await action();
   } finally {
     try {
-      await connection.query<ReleaseStatusRow[]>("SELECT RELEASE_LOCK(?) AS released", [lockName]);
+      await connection.query<ReleaseStatusRow[]>(buildReleaseLockSql(), [lockName]);
     } catch (releaseError) {
       console.error("Failed to release schema lock.", releaseError);
     }
@@ -187,11 +200,7 @@ async function hasColumn(
   column: string,
 ): Promise<boolean> {
   const [rows] = await connection.query<InformationSchemaCountRow[]>(
-    `SELECT COUNT(*) AS count
-     FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE()
-       AND TABLE_NAME = ?
-       AND COLUMN_NAME = ?`,
+    buildHasColumnSql(),
     [table, column],
   );
 
@@ -205,12 +214,7 @@ async function hasForeignKey(
   referencedTable: string,
 ): Promise<boolean> {
   const [rows] = await connection.query<InformationSchemaCountRow[]>(
-    `SELECT COUNT(*) AS count
-     FROM information_schema.KEY_COLUMN_USAGE
-     WHERE TABLE_SCHEMA = DATABASE()
-       AND TABLE_NAME = ?
-       AND COLUMN_NAME = ?
-       AND REFERENCED_TABLE_NAME = ?`,
+    buildHasForeignKeySql(),
     [table, column, referencedTable],
   );
 
@@ -219,13 +223,12 @@ async function hasForeignKey(
 
 async function ensureModelIdIndexAndForeignKey(connection: PoolConnection): Promise<void> {
   const [modelIdIndexes] = await connection.query<IndexRow[]>(
-    `SHOW INDEX FROM ${PRODUCTS_TABLE} WHERE Column_name = 'model_id'`,
+    buildShowIndexesForColumnSql(PRODUCTS_TABLE, "model_id"),
   );
 
   if (!modelIdIndexes.length) {
     await connection.query(
-      `ALTER TABLE ${PRODUCTS_TABLE}
-       ADD INDEX idx_${PRODUCTS_TABLE}_model_id (model_id)`,
+      buildAddIndexSql(PRODUCTS_TABLE, `idx_${PRODUCTS_TABLE}_model_id`, "model_id"),
     );
   }
 
@@ -233,11 +236,12 @@ async function ensureModelIdIndexAndForeignKey(connection: PoolConnection): Prom
   if (!fkExists) {
     try {
       await connection.query(
-        `ALTER TABLE ${PRODUCTS_TABLE}
-         ADD CONSTRAINT fk_${PRODUCTS_TABLE}_model_id
-         FOREIGN KEY (model_id) REFERENCES ${PRODUCT_MODELS_TABLE}(id)
-         ON UPDATE CASCADE
-         ON DELETE RESTRICT`,
+        buildAddForeignKeySql(
+          PRODUCTS_TABLE,
+          `fk_${PRODUCTS_TABLE}_model_id`,
+          "model_id",
+          PRODUCT_MODELS_TABLE,
+        ),
       );
     } catch (error) {
       console.error("Failed adding model_id foreign key; continuing.", error);
@@ -247,13 +251,12 @@ async function ensureModelIdIndexAndForeignKey(connection: PoolConnection): Prom
 
 async function ensureColorIdIndexAndForeignKey(connection: PoolConnection): Promise<void> {
   const [colorIdIndexes] = await connection.query<IndexRow[]>(
-    `SHOW INDEX FROM ${PRODUCTS_TABLE} WHERE Column_name = 'color_id'`,
+    buildShowIndexesForColumnSql(PRODUCTS_TABLE, "color_id"),
   );
 
   if (!colorIdIndexes.length) {
     await connection.query(
-      `ALTER TABLE ${PRODUCTS_TABLE}
-       ADD INDEX idx_${PRODUCTS_TABLE}_color_id (color_id)`,
+      buildAddIndexSql(PRODUCTS_TABLE, `idx_${PRODUCTS_TABLE}_color_id`, "color_id"),
     );
   }
 
@@ -261,11 +264,12 @@ async function ensureColorIdIndexAndForeignKey(connection: PoolConnection): Prom
   if (!fkExists) {
     try {
       await connection.query(
-        `ALTER TABLE ${PRODUCTS_TABLE}
-         ADD CONSTRAINT fk_${PRODUCTS_TABLE}_color_id
-         FOREIGN KEY (color_id) REFERENCES ${PRODUCT_COLORS_TABLE}(id)
-         ON UPDATE CASCADE
-         ON DELETE RESTRICT`,
+        buildAddForeignKeySql(
+          PRODUCTS_TABLE,
+          `fk_${PRODUCTS_TABLE}_color_id`,
+          "color_id",
+          PRODUCT_COLORS_TABLE,
+        ),
       );
     } catch (error) {
       console.error("Failed adding color_id foreign key; continuing.", error);
@@ -275,13 +279,12 @@ async function ensureColorIdIndexAndForeignKey(connection: PoolConnection): Prom
 
 async function ensureCaliberIdIndexAndForeignKey(connection: PoolConnection): Promise<void> {
   const [caliberIdIndexes] = await connection.query<IndexRow[]>(
-    `SHOW INDEX FROM ${PRODUCTS_TABLE} WHERE Column_name = 'caliber_id'`,
+    buildShowIndexesForColumnSql(PRODUCTS_TABLE, "caliber_id"),
   );
 
   if (!caliberIdIndexes.length) {
     await connection.query(
-      `ALTER TABLE ${PRODUCTS_TABLE}
-       ADD INDEX idx_${PRODUCTS_TABLE}_caliber_id (caliber_id)`,
+      buildAddIndexSql(PRODUCTS_TABLE, `idx_${PRODUCTS_TABLE}_caliber_id`, "caliber_id"),
     );
   }
 
@@ -289,11 +292,12 @@ async function ensureCaliberIdIndexAndForeignKey(connection: PoolConnection): Pr
   if (!fkExists) {
     try {
       await connection.query(
-        `ALTER TABLE ${PRODUCTS_TABLE}
-         ADD CONSTRAINT fk_${PRODUCTS_TABLE}_caliber_id
-         FOREIGN KEY (caliber_id) REFERENCES ${PRODUCT_CALIBERS_TABLE}(id)
-         ON UPDATE CASCADE
-         ON DELETE RESTRICT`,
+        buildAddForeignKeySql(
+          PRODUCTS_TABLE,
+          `fk_${PRODUCTS_TABLE}_caliber_id`,
+          "caliber_id",
+          PRODUCT_CALIBERS_TABLE,
+        ),
       );
     } catch (error) {
       console.error("Failed adding caliber_id foreign key; continuing.", error);
@@ -321,131 +325,52 @@ export async function ensureProductSchema(): Promise<void> {
           return;
         }
 
-        await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${PRODUCT_MODELS_TABLE} (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            model_no VARCHAR(120) NOT NULL,
-            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            PRIMARY KEY (id),
-            UNIQUE KEY uq_${PRODUCT_MODELS_TABLE}_model_no (model_no)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        `);
-
-        await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${PRODUCT_COLORS_TABLE} (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            color_name VARCHAR(120) NOT NULL,
-            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            PRIMARY KEY (id),
-            UNIQUE KEY uq_${PRODUCT_COLORS_TABLE}_color_name (color_name)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        `);
-
-        await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${PRODUCT_CALIBERS_TABLE} (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            caliber_name VARCHAR(120) NOT NULL,
-            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            PRIMARY KEY (id),
-            UNIQUE KEY uq_${PRODUCT_CALIBERS_TABLE}_caliber_name (caliber_name)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        `);
-
-        await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${PRODUCTS_TABLE} (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            model_no VARCHAR(120) NOT NULL,
-            model_id BIGINT UNSIGNED NULL,
-            product_type VARCHAR(120) NOT NULL DEFAULT '',
-            quantity VARCHAR(255) NOT NULL,
-            description TEXT NULL,
-            color VARCHAR(120) NOT NULL,
-            color_id BIGINT UNSIGNED NULL,
-            caliber VARCHAR(120) NOT NULL,
-            caliber_id BIGINT UNSIGNED NULL,
-            in_stock TINYINT(1) NOT NULL DEFAULT 1,
-            has_dial TINYINT(1) NOT NULL DEFAULT 0,
-            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            PRIMARY KEY (id),
-            KEY idx_${PRODUCTS_TABLE}_model_no (model_no),
-            KEY idx_${PRODUCTS_TABLE}_model_id (model_id),
-            KEY idx_${PRODUCTS_TABLE}_color_id (color_id),
-            KEY idx_${PRODUCTS_TABLE}_caliber_id (caliber_id),
-            KEY idx_${PRODUCTS_TABLE}_has_dial (has_dial)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        `);
-
-        await connection.query(`
-          CREATE TABLE IF NOT EXISTS ${PRODUCT_IMAGES_TABLE} (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            product_id BIGINT UNSIGNED NOT NULL,
-            image_url TEXT NOT NULL,
-            imagekit_file_id VARCHAR(255) NOT NULL,
-            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            PRIMARY KEY (id),
-            KEY idx_${PRODUCT_IMAGES_TABLE}_product_id (product_id),
-            CONSTRAINT fk_${PRODUCT_IMAGES_TABLE}_product_id
-              FOREIGN KEY (product_id) REFERENCES ${PRODUCTS_TABLE}(id)
-              ON DELETE CASCADE
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-        `);
+        await connection.query(buildProductModelsSql(PRODUCT_MODELS_TABLE));
+        await connection.query(buildProductColorsSql(PRODUCT_COLORS_TABLE));
+        await connection.query(buildProductCalibersSql(PRODUCT_CALIBERS_TABLE));
+        await connection.query(buildProductsSql(PRODUCTS_TABLE));
+        await connection.query(buildProductImagesSql(PRODUCT_IMAGES_TABLE, PRODUCTS_TABLE));
 
         const modelIdExists = await hasColumn(connection, PRODUCTS_TABLE, "model_id");
         if (!modelIdExists) {
           await connection.query(
-            `ALTER TABLE ${PRODUCTS_TABLE}
-             ADD COLUMN model_id BIGINT UNSIGNED NULL AFTER model_no`,
+            buildAddNullableBigIntColumnSql(PRODUCTS_TABLE, "model_id", "model_no"),
           );
         }
 
         const productTypeExists = await hasColumn(connection, PRODUCTS_TABLE, "product_type");
         if (!productTypeExists) {
-          await connection.query(
-            `ALTER TABLE ${PRODUCTS_TABLE}
-             ADD COLUMN product_type VARCHAR(120) NOT NULL DEFAULT '' AFTER model_id`,
-          );
+          await connection.query(buildAddProductTypeColumnSql(PRODUCTS_TABLE));
         }
 
         const colorIdExists = await hasColumn(connection, PRODUCTS_TABLE, "color_id");
         if (!colorIdExists) {
           await connection.query(
-            `ALTER TABLE ${PRODUCTS_TABLE}
-             ADD COLUMN color_id BIGINT UNSIGNED NULL AFTER color`,
+            buildAddNullableBigIntColumnSql(PRODUCTS_TABLE, "color_id", "color"),
           );
         }
 
         const caliberIdExists = await hasColumn(connection, PRODUCTS_TABLE, "caliber_id");
         if (!caliberIdExists) {
           await connection.query(
-            `ALTER TABLE ${PRODUCTS_TABLE}
-             ADD COLUMN caliber_id BIGINT UNSIGNED NULL AFTER caliber`,
+            buildAddNullableBigIntColumnSql(PRODUCTS_TABLE, "caliber_id", "caliber"),
           );
         }
 
         const hasDialExists = await hasColumn(connection, PRODUCTS_TABLE, "has_dial");
         if (!hasDialExists) {
-          await connection.query(
-            `ALTER TABLE ${PRODUCTS_TABLE}
-             ADD COLUMN has_dial TINYINT(1) NOT NULL DEFAULT 0 AFTER in_stock`,
-          );
+          await connection.query(buildAddHasDialColumnSql(PRODUCTS_TABLE));
         }
 
         await withRetryOnLock(
           () =>
             connection.query(
-              `INSERT IGNORE INTO ${PRODUCT_MODELS_TABLE} (model_no)
-               SELECT normalized.model_no
-               FROM (
-                 SELECT DISTINCT TRIM(model_no) AS model_no
-                 FROM ${PRODUCTS_TABLE}
-                 WHERE model_no IS NOT NULL
-                   AND TRIM(model_no) <> ''
-               ) AS normalized
-               ORDER BY normalized.model_no`,
+              buildBackfillLookupValuesSql(
+                PRODUCTS_TABLE,
+                "model_no",
+                PRODUCT_MODELS_TABLE,
+                "model_no",
+              ),
             ),
           "Model backfill insert",
         );
@@ -453,15 +378,12 @@ export async function ensureProductSchema(): Promise<void> {
         await withRetryOnLock(
           () =>
             connection.query(
-              `INSERT IGNORE INTO ${PRODUCT_COLORS_TABLE} (color_name)
-               SELECT normalized.color_name
-               FROM (
-                 SELECT DISTINCT TRIM(color) AS color_name
-                 FROM ${PRODUCTS_TABLE}
-                 WHERE color IS NOT NULL
-                   AND TRIM(color) <> ''
-               ) AS normalized
-               ORDER BY normalized.color_name`,
+              buildBackfillLookupValuesSql(
+                PRODUCTS_TABLE,
+                "color",
+                PRODUCT_COLORS_TABLE,
+                "color_name",
+              ),
             ),
           "Color backfill insert",
         );
@@ -469,15 +391,12 @@ export async function ensureProductSchema(): Promise<void> {
         await withRetryOnLock(
           () =>
             connection.query(
-              `INSERT IGNORE INTO ${PRODUCT_CALIBERS_TABLE} (caliber_name)
-               SELECT normalized.caliber_name
-               FROM (
-                 SELECT DISTINCT TRIM(caliber) AS caliber_name
-                 FROM ${PRODUCTS_TABLE}
-                 WHERE caliber IS NOT NULL
-                   AND TRIM(caliber) <> ''
-               ) AS normalized
-               ORDER BY normalized.caliber_name`,
+              buildBackfillLookupValuesSql(
+                PRODUCTS_TABLE,
+                "caliber",
+                PRODUCT_CALIBERS_TABLE,
+                "caliber_name",
+              ),
             ),
           "Caliber backfill insert",
         );
@@ -485,12 +404,13 @@ export async function ensureProductSchema(): Promise<void> {
         await withRetryOnLock(
           () =>
             connection.query(
-              `UPDATE ${PRODUCTS_TABLE} p
-               JOIN ${PRODUCT_MODELS_TABLE} m ON m.model_no = TRIM(p.model_no)
-               SET p.model_id = m.id
-               WHERE p.model_id IS NULL
-                 AND p.model_no IS NOT NULL
-                 AND TRIM(p.model_no) <> ''`,
+              buildBackfillLookupIdSql(
+                PRODUCTS_TABLE,
+                "model_no",
+                "model_id",
+                PRODUCT_MODELS_TABLE,
+                "model_no",
+              ),
             ),
           "Model id backfill update",
         );
@@ -498,12 +418,13 @@ export async function ensureProductSchema(): Promise<void> {
         await withRetryOnLock(
           () =>
             connection.query(
-              `UPDATE ${PRODUCTS_TABLE} p
-               JOIN ${PRODUCT_COLORS_TABLE} c ON c.color_name = TRIM(p.color)
-               SET p.color_id = c.id
-               WHERE p.color_id IS NULL
-                 AND p.color IS NOT NULL
-                 AND TRIM(p.color) <> ''`,
+              buildBackfillLookupIdSql(
+                PRODUCTS_TABLE,
+                "color",
+                "color_id",
+                PRODUCT_COLORS_TABLE,
+                "color_name",
+              ),
             ),
           "Color id backfill update",
         );
@@ -511,20 +432,19 @@ export async function ensureProductSchema(): Promise<void> {
         await withRetryOnLock(
           () =>
             connection.query(
-              `UPDATE ${PRODUCTS_TABLE} p
-               JOIN ${PRODUCT_CALIBERS_TABLE} cb ON cb.caliber_name = TRIM(p.caliber)
-               SET p.caliber_id = cb.id
-               WHERE p.caliber_id IS NULL
-                 AND p.caliber IS NOT NULL
-                 AND TRIM(p.caliber) <> ''`,
+              buildBackfillLookupIdSql(
+                PRODUCTS_TABLE,
+                "caliber",
+                "caliber_id",
+                PRODUCT_CALIBERS_TABLE,
+                "caliber_name",
+              ),
             ),
           "Caliber id backfill update",
         );
 
         const [uniqueIndexes] = await connection.query<IndexRow[]>(
-          `SHOW INDEX FROM ${PRODUCTS_TABLE}
-           WHERE Column_name = 'model_no'
-             AND Non_unique = 0`,
+          buildShowUniqueIndexesForColumnSql(PRODUCTS_TABLE, "model_no"),
         );
 
         for (const index of uniqueIndexes) {
@@ -533,18 +453,16 @@ export async function ensureProductSchema(): Promise<void> {
           }
 
           await connection.query(
-            `ALTER TABLE ${PRODUCTS_TABLE}
-             DROP INDEX ${asSqlIdentifier(index.Key_name)}`,
+            buildDropIndexSql(PRODUCTS_TABLE, asSqlIdentifier(index.Key_name)),
           );
         }
 
         const [modelNoIndexes] = await connection.query<IndexRow[]>(
-          `SHOW INDEX FROM ${PRODUCTS_TABLE} WHERE Column_name = 'model_no'`,
+          buildShowIndexesForColumnSql(PRODUCTS_TABLE, "model_no"),
         );
         if (!modelNoIndexes.length) {
           await connection.query(
-            `ALTER TABLE ${PRODUCTS_TABLE}
-             ADD INDEX idx_${PRODUCTS_TABLE}_model_no (model_no)`,
+            buildAddIndexSql(PRODUCTS_TABLE, `idx_${PRODUCTS_TABLE}_model_no`, "model_no"),
           );
         }
 
@@ -584,9 +502,7 @@ async function resolveLookupRecord(
 
   if (idInput) {
     const [rows] = await connection.query<LookupQueryRow[]>(
-      `SELECT id, ${config.nameColumn} AS value
-       FROM ${config.table}
-       WHERE id = ?`,
+      buildLookupRecordByIdSql(config.table, config.nameColumn),
       [idInput],
     );
 
@@ -594,9 +510,7 @@ async function resolveLookupRecord(
       const existing = rows[0];
       if (value && value !== existing.value) {
         await connection.query(
-          `UPDATE ${config.table}
-           SET ${config.nameColumn} = ?
-           WHERE id = ?`,
+          buildUpdateLookupRecordByIdSql(config.table, config.nameColumn),
           [value, idInput],
         );
         return { id: idInput, value };
@@ -611,14 +525,12 @@ async function resolveLookupRecord(
   }
 
   await withRetryOnLock(
-    () => connection.query(`INSERT IGNORE INTO ${config.table} (${config.nameColumn}) VALUES (?)`, [value]),
+    () => connection.query(buildInsertIgnoreLookupValueSql(config.table, config.nameColumn), [value]),
     config.retryLabel,
   );
 
   const [rows] = await connection.query<LookupQueryRow[]>(
-    `SELECT id, ${config.nameColumn} AS value
-     FROM ${config.table}
-     WHERE ${config.nameColumn} = ?`,
+    buildLookupRecordByValueSql(config.table, config.nameColumn),
     [value],
   );
 

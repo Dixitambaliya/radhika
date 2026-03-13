@@ -1,4 +1,3 @@
-const AUTH_COOKIE_NAME = "admin_token";
 const TOKEN_TTL_SECONDS = 60 * 60 * 24;
 
 type JwtPayload = {
@@ -92,16 +91,8 @@ function getJwtSecret(): string {
   return secret;
 }
 
-export function getAuthCookieName(): string {
-  return AUTH_COOKIE_NAME;
-}
-
-export function getAuthCookieMaxAgeSeconds(): number {
+export function getAuthTokenTtlSeconds(): number {
   return TOKEN_TTL_SECONDS;
-}
-
-export function shouldUseSecureCookies(): boolean {
-  return process.env.NODE_ENV === "production";
 }
 
 export function getConfiguredAdminCredentials():
@@ -115,6 +106,21 @@ export function getConfiguredAdminCredentials():
   }
 
   return { ok: true, username, password };
+}
+
+export function getBearerTokenFromAuthorizationHeader(
+  authorizationHeader: string | null,
+): string | undefined {
+  if (!authorizationHeader) {
+    return undefined;
+  }
+
+  const [scheme, token, ...rest] = authorizationHeader.trim().split(/\s+/);
+  if (scheme?.toLowerCase() !== "bearer" || !token || rest.length > 0) {
+    return undefined;
+  }
+
+  return token;
 }
 
 export function isValidLogin(username: string, password: string): boolean {
@@ -144,7 +150,6 @@ export async function issueAuthToken(username: string): Promise<string> {
 
   return `${headerSegment}.${payloadSegment}.${signatureSegment}`;
 }
-
 export async function verifyAuthToken(token: string | undefined | null): Promise<VerifyResult> {
   if (!token) {
     return { ok: false, reason: "missing" };
@@ -187,4 +192,3 @@ export async function verifyAuthToken(token: string | undefined | null): Promise
     return { ok: false, reason: "invalid-payload" };
   }
 }
-

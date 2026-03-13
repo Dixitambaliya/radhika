@@ -2,6 +2,7 @@
 
 import { HeroUIProvider } from "@heroui/react";
 import { ToastContainer } from "react-toastify";
+import AuthProvider from "@/components/AuthProvider";
 
 export default function Providers({
     children,
@@ -10,7 +11,7 @@ export default function Providers({
 }) {
     return (
         <HeroUIProvider>
-            {children}
+            <AuthProvider>{children}</AuthProvider>
             <ToastContainer
                 position="top-left"
                 autoClose={3000}

@@ -162,6 +162,11 @@ type WindowWithDirectoryPicker = Window & {
   showDirectoryPicker?: () => Promise<FileSystemDirectoryHandleLike>;
 };
 
+type NavigatorWithShare = Navigator & {
+  share?: (data?: ShareData) => Promise<void>;
+  canShare?: (data?: ShareData) => boolean;
+};
+
 type DownloadQueueItem = {
   imageUrl: string;
   fileNameBase: string;
@@ -191,6 +196,52 @@ function inferFileExtension(url: string, mimeType: string): string {
     return "webp";
   }
   return "jpg";
+}
+
+async function fetchDownloadBlob(entry: DownloadQueueItem, index: number) {
+  const response = await fetch(entry.imageUrl);
+  if (!response.ok) {
+    throw new Error(`Failed to download image ${index + 1}.`);
+  }
+
+  const blob = await response.blob();
+  const extension = inferFileExtension(entry.imageUrl, blob.type);
+  return {
+    blob,
+    fileName: `${entry.fileNameBase}.${extension}`,
+  };
+}
+
+function triggerBrowserFileDownload(blob: Blob, fileName: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = fileName;
+  anchor.rel = "noopener";
+  anchor.style.display = "none";
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+
+  window.setTimeout(() => {
+    URL.revokeObjectURL(objectUrl);
+  }, 1_000);
+}
+
+async function shareOrDownloadArchive(blob: Blob, fileName: string) {
+  const shareNavigator = navigator as NavigatorWithShare;
+  if (typeof File !== "undefined") {
+    const archiveFile = new File([blob], fileName, { type: "application/zip" });
+    if (shareNavigator.share && shareNavigator.canShare?.({ files: [archiveFile] })) {
+      await shareNavigator.share({
+        files: [archiveFile],
+        title: fileName,
+      });
+      return;
+    }
+  }
+
+  triggerBrowserFileDownload(blob, fileName);
 }
 
 export default function InventoryDashboard() {
@@ -695,29 +746,32 @@ export default function InventoryDashboard() {
     });
   }
 
-  async function saveDownloadQueue(entries: DownloadQueueItem[]) {
+  async function saveDownloadQueue(entries: DownloadQueueItem[], archiveName: string) {
     const pickerWindow = window as WindowWithDirectoryPicker;
-    if (!pickerWindow.showDirectoryPicker) {
-      throw new Error("This browser does not support folder selection. Please use Chrome or Edge for bulk image download.");
-    }
+    if (pickerWindow.showDirectoryPicker) {
+      const directoryHandle = await pickerWindow.showDirectoryPicker();
 
-    const directoryHandle = await pickerWindow.showDirectoryPicker();
-
-    for (let index = 0; index < entries.length; index += 1) {
-      const entry = entries[index];
-      const response = await fetch(entry.imageUrl);
-      if (!response.ok) {
-        throw new Error(`Failed to download image ${index + 1}.`);
+      for (let index = 0; index < entries.length; index += 1) {
+        const { blob, fileName } = await fetchDownloadBlob(entries[index], index);
+        const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
       }
 
-      const blob = await response.blob();
-      const extension = inferFileExtension(entry.imageUrl, blob.type);
-      const fileName = `${entry.fileNameBase}.${extension}`;
-      const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
-      const writable = await fileHandle.createWritable();
-      await writable.write(blob);
-      await writable.close();
+      return;
     }
+
+    const { default: JSZip } = await import("jszip");
+    const zip = new JSZip();
+    for (let index = 0; index < entries.length; index += 1) {
+      const { blob, fileName } = await fetchDownloadBlob(entries[index], index);
+      zip.file(fileName, blob);
+    }
+
+    const zipBlob = await zip.generateAsync({ type: "blob" });
+    const safeArchiveName = sanitizeFileNamePart(archiveName) || "images";
+    await shareOrDownloadArchive(zipBlob, `${safeArchiveName}.zip`);
   }
 
   async function downloadSelectedImages() {
@@ -747,7 +801,7 @@ export default function InventoryDashboard() {
         });
       }
 
-      await saveDownloadQueue(entries);
+      await saveDownloadQueue(entries, `${modelSlug}-images`);
 
       appToast("success", {
         title: "Download complete",
@@ -814,7 +868,7 @@ export default function InventoryDashboard() {
         }
       }
 
-      await saveDownloadQueue(entries);
+      await saveDownloadQueue(entries, "selected-products-images");
 
       appToast("success", {
         title: "Download complete",

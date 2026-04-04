@@ -13,6 +13,7 @@ import {
   resolveModelRecord,
   toNullableText,
 } from "@/lib/products";
+import { deriveInStockFromQuantity } from "@/lib/stock-status";
 
 type ProductRouteContext = {
   params: Promise<{ id: string }>;
@@ -148,6 +149,7 @@ export async function PUT(request: Request, context: ProductRouteContext) {
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
     const color = await resolveColorRecord(connection, payload.color, payload.colorId);
     const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
+    const inStock = deriveInStockFromQuantity(payload.quantity, payload.inStock);
 
     const [updateResult] = await connection.query<ResultSetHeader>(
       `UPDATE ${PRODUCTS_TABLE}
@@ -174,7 +176,7 @@ export async function PUT(request: Request, context: ProductRouteContext) {
         payload.type,
         payload.quantity,
         toNullableText(payload.description),
-        payload.inStock ? 1 : 0,
+        inStock ? 1 : 0,
         payload.hasDial ? 1 : 0,
         productId,
       ],

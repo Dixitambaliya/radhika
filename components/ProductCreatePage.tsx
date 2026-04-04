@@ -37,6 +37,7 @@ import {
   type ProductPayload,
   type UploadedImage,
 } from "@/lib/api";
+import { deriveInStockFromQuantity } from "@/lib/stock-status";
 import { appToast } from "@/lib/toast";
 
 const EMPTY_FORM: ProductPayload = {
@@ -127,6 +128,7 @@ export default function ProductCreatePage() {
   const [editingCaliberName, setEditingCaliberName] = useState("");
   const [savingCaliberId, setSavingCaliberId] = useState<number | null>(null);
   const [deletingCaliberId, setDeletingCaliberId] = useState<number | null>(null);
+  const autoInStock = deriveInStockFromQuantity(form.quantity, form.inStock);
 
   const inputStyles = {
     base: "w-full",
@@ -406,6 +408,7 @@ export default function ProductCreatePage() {
         type: form.type.trim(),
         quantity: form.quantity.trim(),
         description: "",
+        inStock: autoInStock,
       });
 
       appToast("success", {
@@ -1136,8 +1139,8 @@ export default function ProductCreatePage() {
           </div>
 
           <div className="flex gap-2">
-            <Chip color={form.inStock ? "success" : "danger"} variant="flat">
-              {form.inStock ? "In Stock" : "Out of Stock"}
+            <Chip color={autoInStock ? "success" : "danger"} variant="flat">
+              {autoInStock ? "In Stock" : "Out of Stock"}
             </Chip>
             <Chip color={form.hasDial ? "secondary" : "default"} variant="flat">
               {form.hasDial ? "Dial" : "No Dial"}
@@ -1275,12 +1278,14 @@ export default function ProductCreatePage() {
               <div className="flex flex-wrap items-center gap-6">
                 <div className="flex items-center gap-3">
                   <Switch
-                    isSelected={form.inStock}
-                    onValueChange={(value) => setForm((current) => ({ ...current, inStock: value }))}
+                    isSelected={autoInStock}
+                    isDisabled
                     size="md"
                     color="success"
                   />
-                  <span className="text-sm font-medium text-slate-700">In Stock</span>
+                  <span className="text-sm font-medium text-slate-700">
+                    Auto stock status (quantity 10 or less = out of stock)
+                  </span>
                 </div>
                 <div className="flex items-center gap-3">
                   <Switch

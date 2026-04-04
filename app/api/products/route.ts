@@ -12,6 +12,7 @@ import {
   resolveModelRecord,
   toNullableText,
 } from "@/lib/products";
+import { deriveInStockFromQuantity } from "@/lib/stock-status";
 
 type ProductRow = RowDataPacket & {
   id: number;
@@ -287,6 +288,7 @@ export async function POST(request: Request) {
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
     const color = await resolveColorRecord(connection, payload.color, payload.colorId);
     const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
+    const inStock = deriveInStockFromQuantity(payload.quantity, payload.inStock);
 
     const [insertResult] = await connection.query<ResultSetHeader>(
       `INSERT INTO ${PRODUCTS_TABLE} (
@@ -312,7 +314,7 @@ export async function POST(request: Request) {
         payload.type,
         payload.quantity,
         toNullableText(payload.description),
-        payload.inStock ? 1 : 0,
+        inStock ? 1 : 0,
         payload.hasDial ? 1 : 0,
       ],
     );

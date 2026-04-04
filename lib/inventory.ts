@@ -33,6 +33,7 @@ import {
   resolveModelRecord,
   toNullableText,
 } from "@/lib/products";
+import { deriveInStockFromQuantity } from "@/lib/stock-status";
 
 export const INVENTORY_IMAGES_TABLE = "inventory_images";
 const LEGACY_PRODUCT_IMAGES_TABLE = "stock_product_images";
@@ -839,6 +840,7 @@ export async function createInventoryItem(
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
     const color = await resolveColorRecord(connection, payload.color, payload.colorId);
     const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
+    const inStock = deriveInStockFromQuantity(payload.quantity, payload.inStock);
 
     const [insertResult] = await connection.query<ResultSetHeader>(
       buildInsertProductSql(PRODUCTS_TABLE),
@@ -852,7 +854,7 @@ export async function createInventoryItem(
         payload.type,
         payload.quantity,
         toNullableText(payload.description),
-        payload.inStock ? 1 : 0,
+        inStock ? 1 : 0,
         payload.hasDial ? 1 : 0,
       ],
     );
@@ -899,6 +901,7 @@ export async function updateInventoryItem(
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
     const color = await resolveColorRecord(connection, payload.color, payload.colorId);
     const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
+    const inStock = deriveInStockFromQuantity(payload.quantity, payload.inStock);
 
     const [updateResult] = await connection.query<ResultSetHeader>(
       buildUpdateProductSql(PRODUCTS_TABLE),
@@ -912,7 +915,7 @@ export async function updateInventoryItem(
         payload.type,
         payload.quantity,
         toNullableText(payload.description),
-        payload.inStock ? 1 : 0,
+        inStock ? 1 : 0,
         payload.hasDial ? 1 : 0,
         id,
       ],

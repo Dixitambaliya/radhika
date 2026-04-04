@@ -55,6 +55,15 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
     router.replace(buildLoginHref(nextPath));
   });
 
+  function replaceLocation(nextPath: string) {
+    if (typeof window !== "undefined") {
+      window.location.replace(nextPath);
+      return;
+    }
+
+    router.replace(nextPath);
+  }
+
   const syncSession = useEffectEvent(() => {
     const token = getStoredAuthToken();
 
@@ -87,8 +96,7 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
         typeof window === "undefined"
           ? null
           : new URLSearchParams(window.location.search).get("next");
-      router.replace(resolveNextPath(nextParam));
-      router.refresh();
+      replaceLocation(resolveNextPath(nextParam));
     }
   });
 
@@ -109,8 +117,7 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
     setStoredAuthToken(response.token);
     setUsername(response.user.username);
     setStatus("authenticated");
-    router.replace(resolveNextPath(nextPath));
-    router.refresh();
+    replaceLocation(resolveNextPath(nextPath));
   }
 
   async function logout() {
@@ -121,7 +128,6 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
       setUsername(null);
       setStatus("unauthenticated");
       router.replace("/login");
-      router.refresh();
     }
   }
 
@@ -135,8 +141,7 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
 
   const shouldShowLoader =
     status === "checking" ||
-    (!isPublicPath && status !== "authenticated") ||
-    (isPublicPath && status === "authenticated");
+    (!isPublicPath && status !== "authenticated");
 
   return (
     <AuthContext.Provider value={value}>

@@ -53,6 +53,7 @@ import {
   type ProductImage,
   type ProductPayload,
 } from "@/lib/api";
+import { deriveInStockFromQuantity } from "@/lib/stock-status";
 import { appToast } from "@/lib/toast";
 import { statusStripClassName, surfaceCardClassName } from "@/lib/ui-classes";
 
@@ -279,6 +280,7 @@ export default function InventoryDashboard() {
   const [selectedDownloadImageIds, setSelectedDownloadImageIds] = useState<number[]>([]);
   const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
   const [downloadingImages, setDownloadingImages] = useState(false);
+  const autoEditInStock = deriveInStockFromQuantity(editForm.quantity, editForm.inStock);
   const editRequestRef = useRef(0);
   const selectAllDownloadCheckboxRef = useRef<HTMLInputElement | null>(null);
   const selectAllProductsCheckboxRef = useRef<HTMLInputElement | null>(null);
@@ -507,7 +509,14 @@ export default function InventoryDashboard() {
     setNotice(null);
 
     try {
-      await updateProduct(editingId, editForm, pendingEditFiles);
+      await updateProduct(
+        editingId,
+        {
+          ...editForm,
+          inStock: autoEditInStock,
+        },
+        pendingEditFiles,
+      );
       setNotice("Product updated.");
       appToast("success", {
         title: "Product updated",
@@ -1896,10 +1905,10 @@ export default function InventoryDashboard() {
 
             <div className="flex flex-wrap items-center gap-6">
               <Switch
-                isSelected={editForm.inStock}
-                onValueChange={(value) => updateEditField("inStock", value)}
+                isSelected={autoEditInStock}
+                isDisabled
               >
-                In Stock
+                Auto stock status (quantity 10 or less = out of stock)
               </Switch>
               <Switch
                 isSelected={editForm.hasDial}

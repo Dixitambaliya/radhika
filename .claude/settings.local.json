@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e ':*)",
+      "Bash(node scripts/import-from-sql.js \"radhika \\(1\\).sql\" radhika.db)",
+      "Bash(node -e \"const D=require\\('better-sqlite3'\\); const db=new D\\('radhika.db',{readonly:true}\\); console.log\\('stock_products:', db.prepare\\('SELECT COUNT\\(*\\) as c FROM stock_products'\\).get\\(\\).c\\); console.log\\('inventory_images:', db.prepare\\('SELECT COUNT\\(*\\) as c FROM inventory_images'\\).get\\(\\).c\\); db.close\\(\\);\")",
+      "Bash(powershell:*)",
+      "Bash(node scripts/build-electron.js)",
+      "Bash(node:*)",
+      "Bash(grep -n \"CREATE TABLE.*\\\\`products\\\\`\\\\|CREATE TABLE.*\\\\`watches\\\\`\\\\|INSERT INTO.*\\\\`products\\\\`\\\\|INSERT INTO.*\\\\`watches\\\\`\" \"/c/projects/personal-project/radhika/radhika \\(1\\).sql\")",
+      "Bash(git -C /c/projects/personal-project/radhika diff HEAD~1 -- lib/products.ts lib/inventory.ts lib/api.ts lib/db.ts lib/stock-status.ts)",
+      "Bash(git -C /c/projects/personal-project/radhika diff HEAD~1 -- lib/products.ts)"
+    ]
+  }
+}

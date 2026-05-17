@@ -1,15 +1,20 @@
 {
   "name": "radhika",
   "version": "0.1.0",
+  "main": "electron-main.js",
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "import-sql": "node scripts/import-from-sql.js",
     "build": "next build",
     "start": "next start",
+    "electron-dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
+    "build-electron": "node scripts/build-electron.js",
     "lint": "eslint"
   },
   "dependencies": {
     "@heroui/react": "^2.8.7",
+    "better-sqlite3": "^12.8.0",
     "framer-motion": "^12.28.1",
     "imagekit": "^6.0.0",
     "imagekitio-react": "^4.3.0",
@@ -21,13 +26,42 @@
     "react-toastify": "^11.0.5"
   },
   "devDependencies": {
+    "@electron/rebuild": "^4.0.3",
     "@tailwindcss/postcss": "^4",
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^9.2.1",
+    "electron": "^41.1.1",
+    "electron-builder": "^26.8.1",
     "eslint": "^9",
     "eslint-config-next": "16.1.4",
+    "fs-extra": "^11.3.4",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wait-on": "^9.0.4"
+  },
+  "build": {
+    "appId": "com.radhika.inventory",
+    "productName": "RadhikaInventory",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "electron-main.js",
+      "preload.js",
+      "package.json",
+      ".next/standalone/**/*",
+      "radhika.db",
+      ".env.local"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "asarUnpack": [
+      "**/node_modules/better-sqlite3/**/*",
+      ".next/standalone/**/*"
+    ]
   }
 }

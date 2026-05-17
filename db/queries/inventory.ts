@@ -23,7 +23,10 @@ export function buildInventoryCountSql(productsTable: string, whereSql: string):
 export function buildInventoryListSql(productSelectSql: string, whereSql: string): string {
   return `
     ${productSelectSql}${whereSql}
-    ORDER BY p.updated_at DESC, p.id DESC
+    ORDER BY
+      CASE WHEN p.sort_order IS NULL THEN 1 ELSE 0 END,
+      p.sort_order ASC,
+      p.id ASC
     LIMIT ? OFFSET ?
   `;
 }

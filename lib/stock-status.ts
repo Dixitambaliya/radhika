@@ -1,4 +1,4 @@
-export const OUT_OF_STOCK_QUANTITY_THRESHOLD = 10;
+export const OUT_OF_STOCK_QUANTITY_THRESHOLD = 8;
 
 const NUMERIC_QUANTITY_PATTERN = /^-?\d+(\.\d+)?$/;
 

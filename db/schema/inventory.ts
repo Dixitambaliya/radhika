@@ -63,7 +63,7 @@ export function buildImportLegacyInventoryImagesSql(
 ): string {
   return `
     INSERT INTO ${inventoryImagesTable} (product_id, model_no, image_url)
-    SELECT legacy.product_id, product_row.model_no, legacy.image_url
+    SELECT DISTINCT legacy.product_id, product_row.model_no, legacy.image_url
     FROM ${legacyImagesTable} legacy
     JOIN ${productsTable} product_row ON product_row.id = legacy.product_id
     LEFT JOIN ${inventoryImagesTable} current_row

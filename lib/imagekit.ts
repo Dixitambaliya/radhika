@@ -16,9 +16,9 @@ function readRequiredEnv(...names: string[]): string {
 export function getImagekitClient(): ImageKit {
   if (!imagekitClient) {
     imagekitClient = new ImageKit({
-      publicKey: readRequiredEnv("NEXT_PUBLIC_IMAGEKIT_PUBLIC_KEY", "NEXT_IMAGEKIT_PUBLIC_KEY"),
-      privateKey: readRequiredEnv("NEXT_IMAGEKIT_PRIVATE_KEY"),
-      urlEndpoint: readRequiredEnv("NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT"),
+      publicKey: readRequiredEnv("NEXT_PUBLIC_IMAGEKIT_PUBLIC_KEY", "NEXT_IMAGEKIT_PUBLIC_KEY", "IMAGEKIT_PUBLIC_KEY"),
+      privateKey: readRequiredEnv("NEXT_IMAGEKIT_PRIVATE_KEY", "IMAGEKIT_PRIVATE_KEY"),
+      urlEndpoint: readRequiredEnv("NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT", "IMAGEKIT_URL_ENDPOINT"),
     });
   }
 

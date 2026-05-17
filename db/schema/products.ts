@@ -52,6 +52,7 @@ export function buildProductsSql(productsTable: string): string {
       caliber_id BIGINT UNSIGNED NULL,
       in_stock TINYINT(1) NOT NULL DEFAULT 1,
       has_dial TINYINT(1) NOT NULL DEFAULT 0,
+      sort_order BIGINT UNSIGNED NULL,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
@@ -59,7 +60,8 @@ export function buildProductsSql(productsTable: string): string {
       KEY idx_${productsTable}_model_id (model_id),
       KEY idx_${productsTable}_color_id (color_id),
       KEY idx_${productsTable}_caliber_id (caliber_id),
-      KEY idx_${productsTable}_has_dial (has_dial)
+      KEY idx_${productsTable}_has_dial (has_dial),
+      KEY idx_${productsTable}_sort_order (sort_order)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `;
 }
@@ -75,6 +77,26 @@ export function buildProductImagesSql(productImagesTable: string, productsTable:
       PRIMARY KEY (id),
       KEY idx_${productImagesTable}_product_id (product_id),
       CONSTRAINT fk_${productImagesTable}_product_id
+        FOREIGN KEY (product_id) REFERENCES ${productsTable}(id)
+        ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `;
+}
+
+export function buildActivityLogsSql(activityLogsTable: string, productsTable: string): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${activityLogsTable} (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      product_id INT UNSIGNED NOT NULL,
+      action VARCHAR(50) NOT NULL,
+      field VARCHAR(50) NULL,
+      old_value TEXT NULL,
+      new_value TEXT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      KEY idx_${activityLogsTable}_product_id (product_id),
+      KEY idx_${activityLogsTable}_created_at (created_at),
+      CONSTRAINT fk_${activityLogsTable}_product_id
         FOREIGN KEY (product_id) REFERENCES ${productsTable}(id)
         ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
@@ -103,6 +125,13 @@ export function buildAddHasDialColumnSql(tableName: string): string {
   return `
     ALTER TABLE ${tableName}
     ADD COLUMN has_dial TINYINT(1) NOT NULL DEFAULT 0 AFTER in_stock
+  `;
+}
+
+export function buildAddSortOrderColumnSql(tableName: string): string {
+  return `
+    ALTER TABLE ${tableName}
+    ADD COLUMN sort_order BIGINT UNSIGNED NULL AFTER has_dial
   `;
 }
 
@@ -197,11 +226,31 @@ export function buildBackfillLookupIdSql(
   lookupValueColumn: string,
 ): string {
   return `
-    UPDATE ${sourceTable} source_row
-    JOIN ${lookupTable} lookup_row ON lookup_row.${lookupValueColumn} = TRIM(source_row.${sourceValueColumn})
-    SET source_row.${sourceIdColumn} = lookup_row.id
-    WHERE source_row.${sourceIdColumn} IS NULL
-      AND source_row.${sourceValueColumn} IS NOT NULL
-      AND TRIM(source_row.${sourceValueColumn}) <> ''
+    UPDATE ${sourceTable}
+    SET ${sourceIdColumn} = (
+      SELECT lookup_row.id
+      FROM ${lookupTable} lookup_row
+      WHERE lookup_row.${lookupValueColumn} = TRIM(${sourceTable}.${sourceValueColumn})
+      LIMIT 1
+    )
+    WHERE ${sourceIdColumn} IS NULL
+      AND ${sourceValueColumn} IS NOT NULL
+      AND TRIM(${sourceValueColumn}) <> ''
+      AND EXISTS (
+        SELECT 1
+        FROM ${lookupTable} lookup_row
+        WHERE lookup_row.${lookupValueColumn} = TRIM(${sourceTable}.${sourceValueColumn})
+      )
+  `;
+}
+
+export function buildResyncInStockSql(productsTable: string, threshold: number): string {
+  return `
+    UPDATE ${productsTable}
+    SET in_stock = CASE
+      WHEN CAST(quantity AS DECIMAL(20,4)) > ${threshold} THEN 1
+      ELSE 0
+    END
+    WHERE quantity REGEXP '^-?[0-9]+(\\.[0-9]+)?$'
   `;
 }

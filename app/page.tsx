@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Avatar,
@@ -9,42 +10,40 @@ import {
   CardHeader,
   Chip,
   CircularProgress,
+  Spinner,
 } from "@heroui/react";
 import { statusStripClassName, surfaceCardClassName } from "@/lib/ui-classes";
+import { getActivityLogs, type ActivityLog } from "@/lib/api";
 
 export default function HomePage() {
-  const activities = [
-    {
-      id: "a1",
-      title: "Darika Samak marked Listing on Product Hunt as done",
-      time: "8:40 PM",
-      tone: "success",
-    },
-    {
-      id: "a2",
-      title: "Emilie Simchenko commented on account edits",
-      time: "7:32 PM",
-      tone: "warning",
-    },
-    {
-      id: "a3",
-      title: "Darika Samak uploaded 4 files for current projects",
-      time: "6:02 PM",
-      tone: "default",
-    },
-    {
-      id: "a4",
-      title: "Darika Samak uploaded 4 files to search dashboard",
-      time: "6:02 PM",
-      tone: "default",
-    },
-    {
-      id: "a5",
-      title: "Darika Samak marked Listing on Product Hunt so we can reach users",
-      time: "5:49 PM",
-      tone: "success",
-    },
-  ] as const;
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    async function fetchActivityLogs() {
+      try {
+        const data = await getActivityLogs(7);
+        setActivityLogs(data);
+      } catch (error) {
+        console.error("Failed to fetch activity logs:", error);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+
+    fetchActivityLogs();
+  }, []);
+
+  const formatRelativeTime = (dateStr: string) => {
+    const date = new Date(dateStr);
+    const now = new Date();
+    const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+    
+    if (diffInSeconds < 60) return "Just now";
+    if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+    if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+    return `${Math.floor(diffInSeconds / 86400)}d ago`;
+  };
 
   return (
     <div className="space-y-4 lg:space-y-5">
@@ -175,30 +174,56 @@ export default function HomePage() {
 
         <Card className={`${surfaceCardClassName} border-none`}>
           <CardHeader>
-            <h2 className="text-3xl font-bold tracking-tight text-slate-900">Activity</h2>
+            <h2 className="text-3xl font-bold tracking-tight text-slate-900">Recent Changes</h2>
           </CardHeader>
           <CardBody className="space-y-3">
-            {activities.map((activity) => (
-              <div key={activity.id} className="flex items-start gap-3">
-                <div
-                  className={`mt-1 h-2.5 w-2.5 rounded-full ${
-                    activity.tone === "success"
-                      ? "bg-emerald-400"
-                      : activity.tone === "warning"
-                        ? "bg-amber-400"
-                        : "bg-slate-300"
-                  }`}
-                />
-                <div className="space-y-1">
-                  <p className="text-sm font-medium leading-snug text-slate-700">
-                    {activity.title}
-                  </p>
-                  <p className="text-xs text-slate-500">{activity.time}</p>
+            <div className="max-h-[400px] overflow-y-auto pr-2 space-y-3 custom-scrollbar">
+              {isLoading ? (
+                <div className="flex justify-center py-4">
+                  <Spinner color="success" size="sm" />
                 </div>
-              </div>
-            ))}
+              ) : activityLogs.length === 0 ? (
+                <p className="text-center text-sm text-slate-500 py-4">No recent changes in the last 7 days.</p>
+              ) : (
+                activityLogs.map((log) => (
+                  <div key={log.id} className="flex items-start gap-3">
+                    <div
+                      className={`mt-1 h-2.5 w-2.5 flex-shrink-0 rounded-full ${
+                        log.action === "created" ? "bg-emerald-400" : "bg-amber-400"
+                      }`}
+                    />
+                    <div className="space-y-1 overflow-hidden">
+                      <p className="text-sm font-medium leading-snug text-slate-700 truncate">
+                        Product <span className="font-bold">{log.modelNo}</span> ({log.type}){" "}
+                        {log.action === "created" ? (
+                          <span className="text-emerald-600 font-semibold">created</span>
+                        ) : (
+                          <>
+                            updated{" "}
+                            {log.field === "quantity" && (
+                              <span className="text-slate-500">
+                                {log.oldValue} <span className="mx-1 text-slate-400">=&gt;</span>{" "}
+                                <span className="text-amber-600 font-bold">{log.newValue}</span>
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs text-slate-500">{formatRelativeTime(log.createdAt)}</p>
+                        {log.action === "created" && (
+                          <Chip size="sm" variant="flat" className="h-4 text-[10px]">
+                            {log.newValue}
+                          </Chip>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 mt-4">
               <p className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
                 Recent Contributors
               </p>

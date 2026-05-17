@@ -9,6 +9,7 @@ import {
   PRODUCT_IMAGES_TABLE,
   PRODUCT_SELECT_SQL,
   PRODUCTS_TABLE,
+  ACTIVITY_LOGS_TABLE,
   parseProductInput,
   resolveModelRecord,
   toNullableText,
@@ -145,6 +146,18 @@ export async function PUT(request: Request, context: ProductRouteContext) {
     await connection.beginTransaction();
     transactionStarted = true;
 
+    const [currentRows] = await connection.query<ProductRow[]>(
+      `SELECT quantity FROM ${PRODUCTS_TABLE} WHERE id = ?`,
+      [productId],
+    );
+
+    if (currentRows.length === 0) {
+      await connection.rollback();
+      return NextResponse.json({ error: "Product not found" }, { status: 404 });
+    }
+
+    const oldQuantity = currentRows[0].quantity;
+
     const payload = parsed.data;
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
     const color = await resolveColorRecord(connection, payload.color, payload.colorId);
@@ -164,7 +177,8 @@ export async function PUT(request: Request, context: ProductRouteContext) {
          quantity = ?,
          description = ?,
          in_stock = ?,
-         has_dial = ?
+         has_dial = ?,
+         updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       [
         model.id,
@@ -185,6 +199,19 @@ export async function PUT(request: Request, context: ProductRouteContext) {
     if (updateResult.affectedRows === 0) {
       await connection.rollback();
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
+    }
+
+    if (oldQuantity !== payload.quantity) {
+      await connection.query(
+        `INSERT INTO ${ACTIVITY_LOGS_TABLE} (
+          product_id,
+          action,
+          field,
+          old_value,
+          new_value
+        ) VALUES (?, ?, ?, ?, ?)`,
+        [productId, "updated", "quantity", oldQuantity, payload.quantity],
+      );
     }
 
     await connection.commit();

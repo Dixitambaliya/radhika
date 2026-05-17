@@ -1,4 +1,5 @@
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { DbConnection } from "./db-types";
+import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import {
   buildCurrentInventoryImageRowsSql,
   buildDeleteInventoryImagesByIdsSql,
@@ -28,6 +29,7 @@ import {
   ensureProductSchema,
   PRODUCT_SELECT_SQL,
   PRODUCTS_TABLE,
+  ACTIVITY_LOGS_TABLE,
   resolveCaliberRecord,
   resolveColorRecord,
   resolveModelRecord,
@@ -173,6 +175,7 @@ interface ValidatedInventoryImageUpload {
 
 let inventorySchemaReady = false;
 let inventorySchemaPromise: Promise<void> | null = null;
+let legacyImageMigrationDone = false;
 
 function sanitizeText(value: unknown, maxLength = 5000): string {
   return String(value ?? "")
@@ -253,7 +256,7 @@ function mapInventory(rows: InventoryRow[], imageRows: InventoryImageRow[]): Inv
   }));
 }
 
-async function tableExists(connection: PoolConnection, tableName: string): Promise<boolean> {
+async function tableExists(connection: DbConnection, tableName: string): Promise<boolean> {
   const [rows] = await connection.query<ExistsRow[]>(
     buildInventoryTableExistsSql(),
     [tableName],
@@ -263,7 +266,7 @@ async function tableExists(connection: PoolConnection, tableName: string): Promi
 }
 
 async function columnExists(
-  connection: PoolConnection,
+  connection: DbConnection,
   tableName: string,
   columnName: string,
 ): Promise<boolean> {
@@ -344,15 +347,18 @@ export async function ensureInventorySchema(): Promise<void> {
 
       await connection.query(buildNormalizeStorageTypeSql(INVENTORY_IMAGES_TABLE));
 
-      const hasLegacyImageTable = await tableExists(connection, LEGACY_PRODUCT_IMAGES_TABLE);
-      if (hasLegacyImageTable) {
-        await connection.query(
-          buildImportLegacyInventoryImagesSql(
-            INVENTORY_IMAGES_TABLE,
-            LEGACY_PRODUCT_IMAGES_TABLE,
-            PRODUCTS_TABLE,
-          ),
-        );
+      if (!legacyImageMigrationDone) {
+        const hasLegacyImageTable = await tableExists(connection, LEGACY_PRODUCT_IMAGES_TABLE);
+        if (hasLegacyImageTable) {
+          await connection.query(
+            buildImportLegacyInventoryImagesSql(
+              INVENTORY_IMAGES_TABLE,
+              LEGACY_PRODUCT_IMAGES_TABLE,
+              PRODUCTS_TABLE,
+            ),
+          );
+        }
+        legacyImageMigrationDone = true;
       }
 
       inventorySchemaReady = true;
@@ -742,7 +748,7 @@ export async function uploadInventoryImages(
 }
 
 async function materializeDesiredImageUrls(
-  connection: PoolConnection,
+  connection: DbConnection,
   productId: number,
   modelNo: string,
   desiredImageUrls: string[],
@@ -867,6 +873,15 @@ export async function createInventoryItem(
       preparedUploads,
     );
 
+    await connection.query(
+      `INSERT INTO ${ACTIVITY_LOGS_TABLE} (
+        product_id,
+        action,
+        new_value
+      ) VALUES (?, ?, ?)`,
+      [insertResult.insertId, "created", payload.quantity],
+    );
+
     await connection.commit();
     transactionStarted = false;
 
@@ -898,6 +913,19 @@ export async function updateInventoryItem(
     await connection.beginTransaction();
     transactionStarted = true;
 
+    const [currentRows] = await connection.query<Array<RowDataPacket & { quantity: string }>>(
+      `SELECT quantity FROM ${PRODUCTS_TABLE} WHERE id = ?`,
+      [id],
+    );
+
+    if (currentRows.length === 0) {
+      await connection.rollback();
+      transactionStarted = false;
+      return null;
+    }
+
+    const oldQuantity = currentRows[0].quantity;
+
     const model = await resolveModelRecord(connection, payload.modelNo, payload.modelId);
     const color = await resolveColorRecord(connection, payload.color, payload.colorId);
     const caliber = await resolveCaliberRecord(connection, payload.caliber, payload.caliberId);
@@ -925,6 +953,19 @@ export async function updateInventoryItem(
       await connection.rollback();
       transactionStarted = false;
       return null;
+    }
+
+    if (oldQuantity !== payload.quantity) {
+      await connection.query(
+        `INSERT INTO ${ACTIVITY_LOGS_TABLE} (
+          product_id,
+          action,
+          field,
+          old_value,
+          new_value
+        ) VALUES (?, ?, ?, ?, ?)`,
+        [id, "updated", "quantity", oldQuantity, payload.quantity],
+      );
     }
 
     await materializeDesiredImageUrls(connection, id, model.modelNo, payload.imageUrls, preparedUploads);

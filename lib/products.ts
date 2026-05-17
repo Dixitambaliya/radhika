@@ -1,10 +1,14 @@
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import { DbConnection } from "./db-types";
+import type { RowDataPacket } from "mysql2/promise";
 import {
   buildAcquireLockSql,
   buildInsertIgnoreLookupValueSql,
   buildLookupRecordByIdSql,
   buildLookupRecordByValueSql,
+  buildProductOrderBySql,
   buildProductSelectSql,
+  buildRecentProductsSql,
+  buildActivityLogsQuerySql,
   buildReleaseLockSql,
   buildUpdateLookupRecordByIdSql,
 } from "@/db/queries/products";
@@ -14,6 +18,8 @@ import {
   buildAddIndexSql,
   buildAddNullableBigIntColumnSql,
   buildAddProductTypeColumnSql,
+  buildAddSortOrderColumnSql,
+  buildActivityLogsSql,
   buildBackfillLookupIdSql,
   buildBackfillLookupValuesSql,
   buildDropIndexSql,
@@ -24,16 +30,20 @@ import {
   buildProductImagesSql,
   buildProductModelsSql,
   buildProductsSql,
+  buildResyncInStockSql,
   buildShowIndexesForColumnSql,
   buildShowUniqueIndexesForColumnSql,
 } from "@/db/schema/products";
 import { db } from "@/lib/db";
+import { OUT_OF_STOCK_QUANTITY_THRESHOLD } from "@/lib/stock-status";
 
 export const PRODUCTS_TABLE = "stock_products";
 export const PRODUCT_IMAGES_TABLE = "stock_product_images";
 export const PRODUCT_MODELS_TABLE = "stock_models";
 export const PRODUCT_COLORS_TABLE = "stock_colors";
 export const PRODUCT_CALIBERS_TABLE = "stock_calibers";
+export const ACTIVITY_LOGS_TABLE = "activity_logs";
+
 
 export interface ProductImageInput {
   imageUrl: string;
@@ -55,6 +65,157 @@ export interface ProductInput {
   images: ProductImageInput[];
 }
 
+export type ProductRow = RowDataPacket & {
+  id: number;
+  modelId: number | null;
+  modelNo: string;
+  colorId: number | null;
+  caliberId: number | null;
+  type: string;
+  quantity: string;
+  description: string | null;
+  color: string;
+  caliber: string;
+  inStock: 0 | 1;
+  hasDial: 0 | 1;
+  sortOrder: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ProductImageRow = RowDataPacket & {
+  id: number;
+  productId: number;
+  imageUrl: string;
+  fileId: string;
+};
+
+export type ProductResponse = Omit<ProductRow, "inStock" | "hasDial"> & {
+  inStock: boolean;
+  hasDial: boolean;
+  images: Array<{
+    id: number;
+    imageUrl: string;
+    fileId: string;
+  }>;
+};
+
+export type ActivityLogRow = RowDataPacket & {
+  id: number;
+  productId: number;
+  modelNo: string;
+  type: string;
+  action: string;
+  field: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  createdAt: string;
+};
+
+export type ActivityLogResponse = {
+  id: number;
+  productId: number;
+  modelNo: string;
+  type: string;
+  action: string;
+  field: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  createdAt: string;
+};
+
+export function normalizeProducts(rows: ProductRow[], imageRows: ProductImageRow[]): ProductResponse[] {
+  const imagesByProduct = new Map<
+    number,
+    Array<{
+      id: number;
+      imageUrl: string;
+      fileId: string;
+    }>
+  >();
+
+  for (const imageRow of imageRows) {
+    const current = imagesByProduct.get(imageRow.productId) ?? [];
+    current.push({
+      id: imageRow.id,
+      imageUrl: imageRow.imageUrl,
+      fileId: imageRow.fileId,
+    });
+    imagesByProduct.set(imageRow.productId, current);
+  }
+
+  return rows.map((row) => {
+    const images = imagesByProduct.get(row.id) ?? [];
+    return {
+      ...row,
+      inStock: row.inStock === 1,
+      hasDial: row.hasDial === 1,
+      images,
+    };
+  });
+}
+
+export async function getRecentProducts(days: number = 7): Promise<ProductResponse[]> {
+  await ensureProductSchema();
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  const dateStr = date.toISOString().slice(0, 19).replace("T", " ");
+  
+  console.log(`Fetching products updated since: ${dateStr}`);
+
+  const sql = buildRecentProductsSql(
+    PRODUCTS_TABLE,
+    PRODUCT_COLORS_TABLE,
+    PRODUCT_CALIBERS_TABLE,
+  );
+
+  const [rows] = await db.query<ProductRow[]>(sql, [dateStr]);
+  
+  console.log(`Query returned ${rows.length} rows`);
+
+  if (!rows.length) {
+    return [];
+  }
+
+  const ids = rows.map((row) => row.id);
+  const placeholders = ids.map(() => "?").join(", ");
+  const [imageRows] = await db.query<ProductImageRow[]>(
+    `SELECT
+        id,
+        product_id AS productId,
+        image_url AS imageUrl,
+        imagekit_file_id AS fileId
+     FROM ${PRODUCT_IMAGES_TABLE}
+     WHERE product_id IN (${placeholders})
+     ORDER BY id DESC`, 
+    ids,
+  );
+
+  return normalizeProducts(rows, imageRows);
+}
+
+export async function getActivityLogs(days: number = 7): Promise<ActivityLogResponse[]> {
+  await ensureProductSchema();
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  const dateStr = date.toISOString().slice(0, 19).replace("T", " ");
+
+  const sql = buildActivityLogsQuerySql(ACTIVITY_LOGS_TABLE, PRODUCTS_TABLE);
+  const [rows] = await db.query<ActivityLogRow[]>(sql, [dateStr]);
+
+  return rows.map((row) => ({
+    id: row.id,
+    productId: row.productId,
+    modelNo: row.modelNo,
+    type: row.type,
+    action: row.action,
+    field: row.field,
+    oldValue: row.oldValue,
+    newValue: row.newValue,
+    createdAt: row.createdAt,
+  }));
+}
+
 type ParseResult =
   | { ok: true; data: ProductInput }
   | { ok: false; error: string };
@@ -67,6 +228,7 @@ export const PRODUCT_SELECT_SQL = buildProductSelectSql(
   PRODUCT_COLORS_TABLE,
   PRODUCT_CALIBERS_TABLE,
 );
+export const PRODUCT_ORDER_BY_SQL = buildProductOrderBySql();
 
 type IndexRow = RowDataPacket & {
   Key_name: string;
@@ -170,7 +332,7 @@ async function withRetryOnLock<T>(action: () => Promise<T>, label: string): Prom
 }
 
 async function withAdvisoryLock<T>(
-  connection: PoolConnection,
+  connection: DbConnection,
   lockName: string,
   action: () => Promise<T>,
 ): Promise<T> {
@@ -195,7 +357,7 @@ async function withAdvisoryLock<T>(
 }
 
 async function hasColumn(
-  connection: PoolConnection,
+  connection: DbConnection,
   table: string,
   column: string,
 ): Promise<boolean> {
@@ -208,7 +370,7 @@ async function hasColumn(
 }
 
 async function hasForeignKey(
-  connection: PoolConnection,
+  connection: DbConnection,
   table: string,
   column: string,
   referencedTable: string,
@@ -221,7 +383,7 @@ async function hasForeignKey(
   return Number(rows[0]?.count ?? 0) > 0;
 }
 
-async function ensureModelIdIndexAndForeignKey(connection: PoolConnection): Promise<void> {
+async function ensureModelIdIndexAndForeignKey(connection: DbConnection): Promise<void> {
   const [modelIdIndexes] = await connection.query<IndexRow[]>(
     buildShowIndexesForColumnSql(PRODUCTS_TABLE, "model_id"),
   );
@@ -249,7 +411,7 @@ async function ensureModelIdIndexAndForeignKey(connection: PoolConnection): Prom
   }
 }
 
-async function ensureColorIdIndexAndForeignKey(connection: PoolConnection): Promise<void> {
+async function ensureColorIdIndexAndForeignKey(connection: DbConnection): Promise<void> {
   const [colorIdIndexes] = await connection.query<IndexRow[]>(
     buildShowIndexesForColumnSql(PRODUCTS_TABLE, "color_id"),
   );
@@ -277,7 +439,7 @@ async function ensureColorIdIndexAndForeignKey(connection: PoolConnection): Prom
   }
 }
 
-async function ensureCaliberIdIndexAndForeignKey(connection: PoolConnection): Promise<void> {
+async function ensureCaliberIdIndexAndForeignKey(connection: DbConnection): Promise<void> {
   const [caliberIdIndexes] = await connection.query<IndexRow[]>(
     buildShowIndexesForColumnSql(PRODUCTS_TABLE, "caliber_id"),
   );
@@ -330,6 +492,7 @@ export async function ensureProductSchema(): Promise<void> {
         await connection.query(buildProductCalibersSql(PRODUCT_CALIBERS_TABLE));
         await connection.query(buildProductsSql(PRODUCTS_TABLE));
         await connection.query(buildProductImagesSql(PRODUCT_IMAGES_TABLE, PRODUCTS_TABLE));
+        await connection.query(buildActivityLogsSql(ACTIVITY_LOGS_TABLE, PRODUCTS_TABLE));
 
         const modelIdExists = await hasColumn(connection, PRODUCTS_TABLE, "model_id");
         if (!modelIdExists) {
@@ -360,6 +523,11 @@ export async function ensureProductSchema(): Promise<void> {
         const hasDialExists = await hasColumn(connection, PRODUCTS_TABLE, "has_dial");
         if (!hasDialExists) {
           await connection.query(buildAddHasDialColumnSql(PRODUCTS_TABLE));
+        }
+
+        const sortOrderExists = await hasColumn(connection, PRODUCTS_TABLE, "sort_order");
+        if (!sortOrderExists) {
+          await connection.query(buildAddSortOrderColumnSql(PRODUCTS_TABLE));
         }
 
         await withRetryOnLock(
@@ -469,6 +637,21 @@ export async function ensureProductSchema(): Promise<void> {
         await ensureModelIdIndexAndForeignKey(connection);
         await ensureColorIdIndexAndForeignKey(connection);
         await ensureCaliberIdIndexAndForeignKey(connection);
+
+        const [sortOrderIndexes] = await connection.query<IndexRow[]>(
+          buildShowIndexesForColumnSql(PRODUCTS_TABLE, "sort_order"),
+        );
+        if (!sortOrderIndexes.length) {
+          await connection.query(
+            buildAddIndexSql(PRODUCTS_TABLE, `idx_${PRODUCTS_TABLE}_sort_order`, "sort_order"),
+          );
+        }
+
+        await withRetryOnLock(
+          () => connection.query(buildResyncInStockSql(PRODUCTS_TABLE, OUT_OF_STOCK_QUANTITY_THRESHOLD)),
+          "In-stock resync",
+        );
+
         schemaReady = true;
       });
     } catch (error) {
@@ -493,7 +676,7 @@ type LookupConfig = {
 };
 
 async function resolveLookupRecord(
-  connection: PoolConnection,
+  connection: DbConnection,
   valueInput: string,
   idInput: number | null,
   config: LookupConfig,
@@ -545,7 +728,7 @@ async function resolveLookupRecord(
 }
 
 export async function resolveModelRecord(
-  connection: PoolConnection,
+  connection: DbConnection,
   modelNoInput: string,
   modelIdInput: number | null,
 ): Promise<{ id: number; modelNo: string }> {
@@ -560,7 +743,7 @@ export async function resolveModelRecord(
 }
 
 export async function resolveColorRecord(
-  connection: PoolConnection,
+  connection: DbConnection,
   colorInput: string,
   colorIdInput: number | null,
 ): Promise<{ id: number; colorName: string }> {
@@ -575,7 +758,7 @@ export async function resolveColorRecord(
 }
 
 export async function resolveCaliberRecord(
-  connection: PoolConnection,
+  connection: DbConnection,
   caliberInput: string,
   caliberIdInput: number | null,
 ): Promise<{ id: number; caliberName: string }> {

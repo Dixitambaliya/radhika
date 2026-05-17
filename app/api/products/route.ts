@@ -6,50 +6,24 @@ import {
   resolveColorRecord,
   ensureProductSchema,
   PRODUCT_IMAGES_TABLE,
+  PRODUCT_ORDER_BY_SQL,
   PRODUCT_SELECT_SQL,
   PRODUCTS_TABLE,
+  ACTIVITY_LOGS_TABLE,
   parseProductInput,
   resolveModelRecord,
   toNullableText,
+  normalizeProducts,
+} from "@/lib/products";
+import type {
+  ProductRow,
+  ProductImageRow,
+  ProductResponse,
 } from "@/lib/products";
 import { deriveInStockFromQuantity } from "@/lib/stock-status";
 
-type ProductRow = RowDataPacket & {
-  id: number;
-  modelId: number | null;
-  modelNo: string;
-  colorId: number | null;
-  caliberId: number | null;
-  type: string;
-  quantity: string;
-  description: string | null;
-  color: string;
-  caliber: string;
-  inStock: 0 | 1;
-  hasDial: 0 | 1;
-  createdAt: string;
-  updatedAt: string;
-};
-
-type ProductImageRow = RowDataPacket & {
-  id: number;
-  productId: number;
-  imageUrl: string;
-  fileId: string;
-};
-
 type ProductCountRow = RowDataPacket & {
   totalItems: number;
-};
-
-type ProductResponse = Omit<ProductRow, "inStock" | "hasDial"> & {
-  inStock: boolean;
-  hasDial: boolean;
-  images: Array<{
-    id: number;
-    imageUrl: string;
-    fileId: string;
-  }>;
 };
 
 type ProductListResponse = {
@@ -80,37 +54,6 @@ function asPositiveInt(value: string | null, fallback: number): number {
   }
 
   return parsed;
-}
-
-function normalizeProducts(rows: ProductRow[], imageRows: ProductImageRow[]): ProductResponse[] {
-  const imagesByProduct = new Map<
-    number,
-    Array<{
-      id: number;
-      imageUrl: string;
-      fileId: string;
-    }>
-  >();
-
-  for (const imageRow of imageRows) {
-    const current = imagesByProduct.get(imageRow.productId) ?? [];
-    current.push({
-      id: imageRow.id,
-      imageUrl: imageRow.imageUrl,
-      fileId: imageRow.fileId,
-    });
-    imagesByProduct.set(imageRow.productId, current);
-  }
-
-  return rows.map((row) => {
-    const images = imagesByProduct.get(row.id) ?? [];
-    return {
-      ...row,
-      inStock: row.inStock === 1,
-      hasDial: row.hasDial === 1,
-      images,
-    };
-  });
 }
 
 export async function GET(request: Request) {
@@ -222,7 +165,7 @@ export async function GET(request: Request) {
     const queryParams: Array<string | number> = [...filterParams, pageSize, offset];
     const [rows] = await db.query<ProductRow[]>(
       `${PRODUCT_SELECT_SQL}${whereSql}
-       ORDER BY p.updated_at DESC, p.id DESC
+       ${PRODUCT_ORDER_BY_SQL}
        LIMIT ? OFFSET ?`,
       queryParams,
     );
@@ -302,8 +245,9 @@ export async function POST(request: Request) {
         quantity,
         description,
         in_stock,
-        has_dial
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        has_dial,
+        updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
       [
         model.id,
         model.modelNo,
@@ -329,6 +273,15 @@ export async function POST(request: Request) {
         [insertResult.insertId, image.imageUrl, image.fileId],
       );
     }
+
+    await connection.query(
+      `INSERT INTO ${ACTIVITY_LOGS_TABLE} (
+        product_id,
+        action,
+        new_value
+      ) VALUES (?, ?, ?)`,
+      [insertResult.insertId, "created", payload.quantity],
+    );
 
     await connection.commit();
 

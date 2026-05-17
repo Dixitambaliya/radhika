@@ -113,6 +113,18 @@ export interface ProductCaliber {
   updatedAt?: string;
 }
 
+export interface ActivityLog {
+  id: number;
+  productId: number;
+  modelNo: string;
+  type: string;
+  action: string;
+  field: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  createdAt: string;
+}
+
 export interface ColorCreateResponse {
   color: Pick<ProductColor, "id" | "colorName">;
   created: boolean;
@@ -525,6 +537,15 @@ export async function getNotes(filters: NoteFilters = {}): Promise<PaginatedNote
 
   const suffix = params.toString();
   return requestJson<PaginatedNotesResponse>(`/api/notes${suffix ? `?${suffix}` : ""}`);
+}
+
+export async function getRecentProducts(days = 7): Promise<Product[]> {
+  const response = await requestJson<Product[]>(`/api/products/recent?days=${days}`);
+  return response.map((item) => normalizeProduct(item));
+}
+
+export async function getActivityLogs(days = 7): Promise<ActivityLog[]> {
+  return requestJson<ActivityLog[]>(`/api/activity-logs?days=${days}`);
 }
 
 export async function updateNote(noteId: number, payload: NotePayload): Promise<Note> {

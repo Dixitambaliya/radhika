@@ -1,0 +1,165 @@
+const fs = require('fs-extra');
+const path = require('path');
+const { execSync } = require('child_process');
+
+async function findStandaloneBetterSqliteDirs(rootDir) {
+  const matches = [];
+
+  async function walk(currentDir) {
+    const entries = await fs.readdir(currentDir, { withFileTypes: true });
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+
+      const fullPath = path.join(currentDir, entry.name);
+      const isBetterSqliteDir =
+        entry.name === 'better-sqlite3' || /^better-sqlite3-[a-f0-9]+$/i.test(entry.name);
+
+      if (isBetterSqliteDir) {
+        matches.push(fullPath);
+        continue;
+      }
+
+      await walk(fullPath);
+    }
+  }
+
+  if (await fs.pathExists(rootDir)) {
+    await walk(rootDir);
+  }
+
+  return matches;
+}
+
+async function syncElectronNativeModules(projectRoot, standaloneDir) {
+  const rebuiltBetterSqliteDir = path.join(projectRoot, 'node_modules', 'better-sqlite3');
+
+  if (!(await fs.pathExists(rebuiltBetterSqliteDir))) {
+    throw new Error(`Rebuilt better-sqlite3 package not found at ${rebuiltBetterSqliteDir}`);
+  }
+
+  const standaloneBetterSqliteDirs = await findStandaloneBetterSqliteDirs(standaloneDir);
+
+  if (standaloneBetterSqliteDirs.length === 0) {
+    console.warn('No standalone better-sqlite3 copies found to sync.');
+    return;
+  }
+
+  for (const targetDir of standaloneBetterSqliteDirs) {
+    console.log(`Syncing Electron-compatible better-sqlite3 into ${path.relative(projectRoot, targetDir)}...`);
+    await fs.remove(targetDir);
+    await fs.ensureDir(path.dirname(targetDir));
+    await fs.copy(rebuiltBetterSqliteDir, targetDir);
+  }
+}
+
+function rebuildBetterSqlite3ForHostNode(projectRoot) {
+  console.log("Rebuilding better-sqlite3 for local Node.js...");
+  try {
+    execSync("npm rebuild better-sqlite3", {
+      stdio: 'inherit',
+      cwd: projectRoot,
+    });
+  } catch (error) {
+    console.warn("WARNING: Failed to rebuild better-sqlite3 for Host Node. Continuing anyway as it may already be built.", error.message);
+  }
+}
+
+function rebuildBetterSqlite3ForElectron(projectRoot, electronVersion) {
+  const electronRebuildPath = path.join(projectRoot, 'node_modules', '.bin', 'electron-rebuild.cmd');
+  console.log("Running electron-rebuild for better-sqlite3...");
+  try {
+    execSync(`${electronRebuildPath} -v ${electronVersion} -f -o better-sqlite3`, {
+      stdio: 'inherit',
+      cwd: projectRoot,
+    });
+  } catch (error) {
+    console.error("ERROR: Failed to rebuild better-sqlite3 for Electron. This is required for the app to run.", error.message);
+    throw error;
+  }
+}
+
+async function build() {
+  const projectRoot = path.join(__dirname, '..');
+  let electronRebuildCompleted = false;
+  const sqlDumpPath = path.join(projectRoot, 'radhika (1).sql');
+  const dbFile = path.join(projectRoot, 'radhika.db');
+  const electronOutputDir = path.join(projectRoot, 'dist-electron');
+
+  try {
+    console.log("Cleaning previous Electron output...");
+    await fs.remove(electronOutputDir);
+
+    if (await fs.pathExists(sqlDumpPath)) {
+      console.log("Refreshing bundled SQLite DB from SQL dump...");
+      execSync(`node "${path.join(projectRoot, 'scripts', 'import-from-sql.js')}" "${sqlDumpPath}" "${dbFile}"`, {
+        stdio: 'inherit',
+        cwd: projectRoot,
+      });
+    } else {
+      console.log("No SQL dump found. Using existing radhika.db as-is.");
+    }
+
+    rebuildBetterSqlite3ForHostNode(projectRoot);
+
+    console.log("Building Next.js...");
+    execSync("npm run build", { stdio: 'inherit' });
+
+    console.log("Rebuilding native modules for Electron...");
+    const electronVersion = require(path.join(projectRoot, 'node_modules', 'electron', 'package.json')).version;
+    console.log(`Electron version: ${electronVersion}`);
+
+    // Rebuild the root package for Electron, then sync every traced standalone copy.
+    rebuildBetterSqlite3ForElectron(projectRoot, electronVersion);
+    electronRebuildCompleted = true;
+
+    const standaloneDir = path.join(__dirname, '..', '.next', 'standalone');
+    await fs.remove(path.join(standaloneDir, 'dist-electron'));
+    await syncElectronNativeModules(projectRoot, standaloneDir);
+
+    console.log("Copying standalone files...");
+
+    const publicDir = path.join(__dirname, '..', 'public');
+    const staticDir = path.join(__dirname, '..', '.next', 'static');
+    
+    const standalonePublic = path.join(standaloneDir, 'public');
+    const standaloneStatic = path.join(standaloneDir, '.next', 'static');
+
+    if (fs.existsSync(publicDir)) {
+      await fs.copy(publicDir, standalonePublic);
+    }
+    
+    if (fs.existsSync(staticDir)) {
+      await fs.copy(staticDir, standaloneStatic);
+    }
+
+    // Copy the SQLite database so it's bundled inside the app
+    if (fs.existsSync(dbFile)) {
+      console.log("Bundling radhika.db...");
+      await fs.copy(dbFile, path.join(standaloneDir, 'radhika.db'));
+    }
+
+    // Copy .env.local if it exists (for non-DB secrets like ImageKit)
+    const envLocal = path.join(__dirname, '..', '.env.local');
+    if (fs.existsSync(envLocal)) {
+      await fs.copy(envLocal, path.join(standaloneDir, '.env.local'));
+    }
+
+    console.log("Building Electron app...");
+    // Build for Windows, skipping code signing to avoid certain permission issues
+    execSync("npx electron-builder --win", { 
+      stdio: 'inherit',
+      env: { ...process.env, CSC_SKIP_SIGNING: 'true' }
+    });
+    
+    console.log("Done! You can find the .exe in the 'dist-electron' folder.");
+  } finally {
+    if (electronRebuildCompleted) {
+      rebuildBetterSqlite3ForHostNode(projectRoot);
+    }
+  }
+}
+
+build().catch(console.error);

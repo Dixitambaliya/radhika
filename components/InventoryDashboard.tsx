@@ -73,6 +73,7 @@ const EMPTY_EDIT_FORM: ProductPayload = {
 };
 
 const DEFAULT_PAGE_SIZE = 10;
+const ALL_RESULTS_PAGE_SIZE = 10000;
 type QuantityCompareUiFilter = "none" | QuantityCompareFilter;
 
 const INITIAL_PAGINATION: PaginationMeta = {
@@ -282,6 +283,11 @@ export default function InventoryDashboard() {
   const [downloadingImages, setDownloadingImages] = useState(false);
   const autoEditInStock = deriveInStockFromQuantity(editForm.quantity, editForm.inStock);
   const editRequestRef = useRef(0);
+  const submitEditRef = useRef<() => void>(() => {});
+  const savingEditRef = useRef(savingEdit);
+  const loadingEditDetailsRef = useRef(loadingEditDetails);
+  savingEditRef.current = savingEdit;
+  loadingEditDetailsRef.current = loadingEditDetails;
   const selectAllDownloadCheckboxRef = useRef<HTMLInputElement | null>(null);
   const selectAllProductsCheckboxRef = useRef<HTMLInputElement | null>(null);
   const selectAllProductsTableCheckboxRef = useRef<HTMLInputElement | null>(null);
@@ -350,6 +356,19 @@ export default function InventoryDashboard() {
       const parsedQuantityValue = Number(quantityAmount);
       const isQuantityValueValid = Number.isFinite(parsedQuantityValue) && parsedQuantityValue >= 0;
 
+      // When any filter/search is active, fetch all matching results on a single page.
+      const isFilterActive =
+        query.trim().length > 0 ||
+        typeFilter.trim().length > 0 ||
+        colorFilter.trim().length > 0 ||
+        caliberFilter.trim().length > 0 ||
+        inStockFilter !== "all" ||
+        hasDialFilter !== "all" ||
+        (includeQuantityFilter && isQuantityValueValid);
+
+      const effectivePageSize = isFilterActive ? ALL_RESULTS_PAGE_SIZE : DEFAULT_PAGE_SIZE;
+      const effectivePage = isFilterActive ? 1 : currentPage;
+
       const [response, fetchedTypes, fetchedColors, fetchedCalibers] = await Promise.all([
         getProducts({
           q: query,
@@ -360,8 +379,8 @@ export default function InventoryDashboard() {
           hasDial: hasDialFilter,
           quantityCompare: includeQuantityFilter && isQuantityValueValid ? quantityCompare : undefined,
           quantityValue: includeQuantityFilter && isQuantityValueValid ? parsedQuantityValue : undefined,
-          page: currentPage,
-          pageSize: DEFAULT_PAGE_SIZE,
+          page: effectivePage,
+          pageSize: effectivePageSize,
         }),
         getProductTypes(),
         getColors(),
@@ -416,6 +435,11 @@ export default function InventoryDashboard() {
       setError(effectError instanceof Error ? effectError.message : "Failed to load inventory");
     });
   }, [loadProducts]);
+
+  useEffect(() => {
+    void loadLookupModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function startEdit(product: Product) {
     const requestId = ++editRequestRef.current;
@@ -695,6 +719,26 @@ export default function InventoryDashboard() {
     });
   }, [products]);
 
+  useEffect(() => {
+    submitEditRef.current = () => { void submitEdit(); };
+  });
+
+  useEffect(() => {
+    if (!editingId) return;
+
+    function handleEditKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Enter") return;
+      if (savingEditRef.current || loadingEditDetailsRef.current) return;
+      const target = e.target as HTMLElement;
+      if (target.tagName === "TEXTAREA" || target.tagName === "SELECT") return;
+      e.preventDefault();
+      submitEditRef.current();
+    }
+
+    document.addEventListener("keydown", handleEditKeyDown);
+    return () => document.removeEventListener("keydown", handleEditKeyDown);
+  }, [editingId]);
+
   function openPreview(product: Product, showMissingToast = true) {
     if (!product.images.length) {
       if (showMissingToast) {
@@ -967,7 +1011,7 @@ export default function InventoryDashboard() {
     setLookupTab(nextTab);
 
     if (nextTab === "models") {
-      void loadLookupModels();
+      void loadLookupModels(true);
       return;
     }
 

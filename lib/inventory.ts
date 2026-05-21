@@ -702,26 +702,45 @@ export async function uploadInventoryImages(
     return { ok: false, error: message };
   }
 
-  const uniqueFileHashes = new Set<string>();
-  const uploads: PreparedInventoryImageUpload[] = [];
-
-  for (let index = 0; index < files.length; index += 1) {
-    const file = files[index];
-    try {
-      const upload = await prepareUploadFromBytes(
+  // Step 1: Prepare (read bytes + compute checksum) all files in parallel.
+  const prepareResults = await Promise.allSettled(
+    files.map(async (file, index) => ({
+      file,
+      prepared: await prepareUploadFromBytes(
         new Uint8Array(await file.arrayBuffer()),
         file.type,
         file.name,
         index,
-      );
+      ),
+    })),
+  );
 
-      if (uniqueFileHashes.has(upload.checksum)) {
-        continue;
+  // Collect preparation errors.
+  for (const result of prepareResults) {
+    if (result.status === "rejected") {
+      const message = result.reason instanceof Error ? result.reason.message : "Image read failed.";
+      return { ok: false, error: message };
+    }
+  }
+
+  // Step 2: Deduplicate by SHA-256 checksum, then upload all unique files in parallel.
+  const seen = new Map<string, { file: File; prepared: ValidatedInventoryImageUpload }>();
+  for (const result of prepareResults) {
+    if (result.status === "fulfilled") {
+      const { file, prepared } = result.value;
+      if (!seen.has(prepared.checksum)) {
+        seen.set(prepared.checksum, { file, prepared });
       }
+    }
+  }
 
+  const uniqueEntries = Array.from(seen.values());
+
+  const uploadResults = await Promise.allSettled(
+    uniqueEntries.map(async ({ file, prepared }) => {
       const imagekitResponse = await imagekit.upload({
-        file: upload.bytes,
-        fileName: upload.originalFileName,
+        file: prepared.bytes,
+        fileName: prepared.originalFileName,
         folder: "/stock-products",
         useUniqueFileName: true,
       });
@@ -732,16 +751,19 @@ export async function uploadInventoryImages(
         throw new Error("ImageKit upload response missing url or fileId.");
       }
 
-      uniqueFileHashes.add(upload.checksum);
-      uploads.push({
-        imageUrl,
-        fileId,
-        checksum: upload.checksum,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Image upload failed.";
-      return { ok: false, error: `${file.name}: ${message}` };
+      return { imageUrl, fileId, checksum: prepared.checksum } satisfies PreparedInventoryImageUpload;
+    }),
+  );
+
+  const uploads: PreparedInventoryImageUpload[] = [];
+  for (let i = 0; i < uploadResults.length; i += 1) {
+    const result = uploadResults[i];
+    if (result.status === "rejected") {
+      const file = uniqueEntries[i]?.file;
+      const message = result.reason instanceof Error ? result.reason.message : "Image upload failed.";
+      return { ok: false, error: file ? `${file.name}: ${message}` : message };
     }
+    uploads.push(result.value);
   }
 
   return { ok: true, uploads };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Button, Card, CardBody, Chip } from "@heroui/react";
 import { IKContext, IKUpload } from "imagekitio-react";
 import type { UploadedImage } from "@/lib/api";
@@ -11,6 +11,12 @@ import { surfaceCardClassName } from "@/lib/ui-classes";
 type ImageKitUploadResponse = {
   fileId: string;
   url: string;
+};
+
+type AuthParams = {
+  token: string;
+  expire: number;
+  signature: string;
 };
 
 interface ImageUploaderProps {
@@ -34,11 +40,25 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
     return "Set NEXT_PUBLIC_IMAGEKIT_PUBLIC_KEY and NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT to enable upload.";
   }, [isConfigured]);
 
-  const authenticator = async () => {
+  // Cache auth params for the lifetime of this component mount so we don't
+  // make a round-trip to /api/imagekit/auth for every single image file.
+  // ImageKit tokens expire in ~30 minutes; we refresh 60 s before expiry.
+  const authCacheRef = useRef<(AuthParams & { fetchedAt: number }) | null>(null);
+
+  const authenticator = useCallback(async (): Promise<AuthParams> => {
+    const now = Math.floor(Date.now() / 1000);
+    const cached = authCacheRef.current;
+
+    // Reuse the cached token if it won't expire within the next 60 seconds.
+    if (cached && cached.expire - now > 60) {
+      return { token: cached.token, expire: cached.expire, signature: cached.signature };
+    }
+
     const token = getStoredAuthToken();
     const response = await fetch("/api/imagekit/auth", {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
+
     if (!response.ok) {
       appToast("error", {
         title: "Auth failed",
@@ -47,8 +67,10 @@ export default function ImageUploader({ images, onChange }: ImageUploaderProps) 
       throw new Error("Image upload auth failed");
     }
 
-    return response.json();
-  };
+    const data = (await response.json()) as AuthParams;
+    authCacheRef.current = { ...data, fetchedAt: now };
+    return data;
+  }, []);
 
   return (
     <Card className={`${surfaceCardClassName} border border-slate-200/80 shadow-none`}>

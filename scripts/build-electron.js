@@ -58,15 +58,32 @@ async function syncElectronNativeModules(projectRoot, standaloneDir) {
   }
 }
 
-function rebuildBetterSqlite3ForHostNode(projectRoot) {
+// After electron-builder finishes, the .node file is sometimes still locked
+// by the Electron process for a few seconds. Retry up to 5 times with a 3-second
+// gap so that `npm run dev` works immediately after a build without a manual rebuild.
+async function rebuildBetterSqlite3ForHostNode(projectRoot, retries = 5, delayMs = 3000) {
   console.log("Rebuilding better-sqlite3 for local Node.js...");
-  try {
-    execSync("npm rebuild better-sqlite3", {
-      stdio: 'inherit',
-      cwd: projectRoot,
-    });
-  } catch (error) {
-    console.warn("WARNING: Failed to rebuild better-sqlite3 for Host Node. Continuing anyway as it may already be built.", error.message);
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      execSync("npm rebuild better-sqlite3", {
+        stdio: 'inherit',
+        cwd: projectRoot,
+      });
+      return; // success
+    } catch (error) {
+      const isLocked = error.message && (
+        error.message.includes('EBUSY') ||
+        error.message.includes('EPERM') ||
+        error.message.includes('locked')
+      );
+      if (isLocked && attempt < retries) {
+        console.warn(`better-sqlite3 file is locked (attempt ${attempt}/${retries}). Retrying in ${delayMs / 1000}s...`);
+        await new Promise(r => setTimeout(r, delayMs));
+      } else {
+        console.warn(`WARNING: Failed to rebuild better-sqlite3 for Host Node after ${attempt} attempt(s). Run 'npm rebuild' manually if dev mode shows ERR_DLOPEN_FAILED.`);
+        return;
+      }
+    }
   }
 }
 
@@ -167,7 +184,7 @@ async function build() {
     }
   } finally {
     if (electronRebuildCompleted) {
-      rebuildBetterSqlite3ForHostNode(projectRoot);
+      await rebuildBetterSqlite3ForHostNode(projectRoot);
     }
   }
 }

@@ -139,6 +139,7 @@ export interface InventoryListFilters {
   caliber?: string;
   inStock?: "all" | "true" | "false";
   hasDial?: "all" | "true" | "false";
+  noImage?: "true" | "false";
   quantityCompare?: "lt" | "gt";
   quantityValue?: number;
   page?: number;
@@ -397,6 +398,7 @@ export async function listInventory(filters: InventoryListFilters): Promise<Inve
   const caliber = sanitizeText(filters.caliber, 120);
   const inStock = filters.inStock ?? "all";
   const hasDial = filters.hasDial ?? "all";
+  const noImage = filters.noImage === "true";
   const quantityCompare = filters.quantityCompare;
   const quantityValue =
     typeof filters.quantityValue === "number" && Number.isFinite(filters.quantityValue)
@@ -441,6 +443,14 @@ export async function listInventory(filters: InventoryListFilters): Promise<Inve
     whereSql += " AND p.has_dial = 1";
   } else if (hasDial === "false") {
     whereSql += " AND p.has_dial = 0";
+  }
+
+  if (noImage) {
+    // Keep only products that have NO rows in the images table
+    whereSql += ` AND NOT EXISTS (
+      SELECT 1 FROM ${INVENTORY_IMAGES_TABLE} img
+      WHERE img.product_id = p.id
+    )`;
   }
 
   if (quantityCompare && quantityValue !== null) {

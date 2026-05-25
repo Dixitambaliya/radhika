@@ -59,6 +59,7 @@ export interface ProductFilters {
   caliber?: string;
   inStock?: InStockFilter;
   hasDial?: InStockFilter;
+  noImage?: "true" | "false";
   quantityCompare?: QuantityCompareFilter;
   quantityValue?: number;
   page?: number;
@@ -295,6 +296,10 @@ export async function getProducts(filters: ProductFilters): Promise<PaginatedPro
 
   if (filters.hasDial && filters.hasDial !== "all") {
     params.set("hasDial", filters.hasDial);
+  }
+
+  if (filters.noImage === "true") {
+    params.set("noImage", "true");
   }
 
   if (filters.quantityCompare) {

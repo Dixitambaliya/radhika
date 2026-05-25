@@ -257,6 +257,7 @@ export default function InventoryDashboard() {
   const [caliberOptions, setCaliberOptions] = useState<ProductCaliber[]>([]);
   const [inStockFilter, setInStockFilter] = useState<InStockFilter>("all");
   const [hasDialFilter, setHasDialFilter] = useState<InStockFilter>("all");
+  const [noImageFilter, setNoImageFilter] = useState(false);
   const [quantityCompare, setQuantityCompare] = useState<QuantityCompareUiFilter>("none");
   const [quantityFilterValue, setQuantityFilterValue] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -364,6 +365,7 @@ export default function InventoryDashboard() {
         caliberFilter.trim().length > 0 ||
         inStockFilter !== "all" ||
         hasDialFilter !== "all" ||
+        noImageFilter ||
         (includeQuantityFilter && isQuantityValueValid);
 
       const effectivePageSize = isFilterActive ? ALL_RESULTS_PAGE_SIZE : DEFAULT_PAGE_SIZE;
@@ -377,6 +379,7 @@ export default function InventoryDashboard() {
           caliber: caliberFilter,
           inStock: inStockFilter,
           hasDial: hasDialFilter,
+          noImage: noImageFilter ? "true" : "false",
           quantityCompare: includeQuantityFilter && isQuantityValueValid ? quantityCompare : undefined,
           quantityValue: includeQuantityFilter && isQuantityValueValid ? parsedQuantityValue : undefined,
           page: effectivePage,
@@ -406,6 +409,7 @@ export default function InventoryDashboard() {
     currentPage,
     hasDialFilter,
     inStockFilter,
+    noImageFilter,
     query,
     quantityCompare,
     quantityFilterValue,
@@ -1518,6 +1522,7 @@ export default function InventoryDashboard() {
                   setCaliberFilter("");
                   setInStockFilter("all");
                   setHasDialFilter("all");
+                  setNoImageFilter(false);
                   setQuantityCompare("none");
                   setQuantityFilterValue("");
                   setCurrentPage(1);
@@ -1589,6 +1594,32 @@ export default function InventoryDashboard() {
               />
             </Tabs>
           </div>
+
+          {/* NO IMAGE TOGGLE */}
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3">
+            <Switch
+              id="no-image-filter-toggle"
+              isSelected={noImageFilter}
+              onValueChange={(checked) => {
+                setNoImageFilter(checked);
+                setCurrentPage(1);
+              }}
+              size="sm"
+              color="warning"
+            />
+            <label
+              htmlFor="no-image-filter-toggle"
+              className="cursor-pointer select-none text-sm font-semibold text-slate-700"
+            >
+              Show only products without images
+            </label>
+            {noImageFilter && (
+              <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
+                🖼️ No image filter active
+              </span>
+            )}
+          </div>
+
           <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white/85 p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">

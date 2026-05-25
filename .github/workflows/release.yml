@@ -8,6 +8,8 @@ on:
 jobs:
   release:
     runs-on: windows-latest
+    permissions:
+      contents: write  # Gives GITHUB_TOKEN permission to upload releases/artifacts
 
     steps:
       # 1. Checkout the repo
@@ -41,6 +43,6 @@ jobs:
         run: npm run release-electron
         env:
           # electron-builder reads this to authenticate with GitHub API
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_SKIP_SIGNING: true
           NEXT_TELEMETRY_DISABLED: 1

@@ -20,6 +20,23 @@
 # production
 /build
 
+# ── Electron build output ────────────────────────────────────────────────────
+# The installer (.exe), unpacked Chromium binaries, DLLs etc are HUGE.
+# They are published to GitHub Releases — never commit them to git.
+/dist-electron/
+
+# ── Database files ───────────────────────────────────────────────────────────
+# The live SQLite database must not be in source control.
+# A clean seed copy can be placed here intentionally, but track it explicitly.
+*.db
+*.db-shm
+*.db-wal
+
+# ── Large data / cache files ─────────────────────────────────────────────────
+*.xlsx
+*.xls
+scripts/.imagekit-upload-cache.json
+
 # misc
 .DS_Store
 *.pem

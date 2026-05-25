@@ -96,7 +96,23 @@ function rebuildBetterSqlite3ForElectron(projectRoot, electronVersion) {
       cwd: projectRoot,
     });
   } catch (error) {
-    console.error("ERROR: Failed to rebuild better-sqlite3 for Electron. This is required for the app to run.", error.message);
+    const isLocked = error.message && (
+      error.message.includes('EPERM') ||
+      error.message.includes('EBUSY') ||
+      error.message.includes('operation not permitted') ||
+      error.message.includes('resource busy')
+    );
+    if (isLocked) {
+      console.error("\n=================================================================================");
+      console.error("❌ BUILD FAILED: better-sqlite3 file is locked!");
+      console.error("This happens because the Development Server ('npm run dev') or the Electron app");
+      console.error("is currently running and locking the native database binary.");
+      console.error("\n👉 TO FIX THIS: Close your active 'npm run dev' terminal or close the running");
+      console.error("   application, then run the release command again.");
+      console.error("=================================================================================\n");
+    } else {
+      console.error("ERROR: Failed to rebuild better-sqlite3 for Electron. This is required for the app to run.", error.message);
+    }
     throw error;
   }
 }

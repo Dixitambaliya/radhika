@@ -1,0 +1,46 @@
+name: Build & Release Electron App
+
+on:
+  push:
+    tags:
+      - 'v*'   # Triggers on: git tag v0.2.0 && git push --tags
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      # 1. Checkout the repo
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Set up Node.js (match the version you develop with)
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      # 3. Install all dependencies
+      - name: Install dependencies
+        run: npm ci
+
+      # 4. Rebuild native modules for host Node (needed before Next.js build)
+      - name: Rebuild better-sqlite3 for host Node
+        run: npm rebuild better-sqlite3
+
+      # 5. Build Next.js in standalone mode
+      - name: Build Next.js
+        run: npm run build
+        env:
+          # Add any build-time env vars needed by Next.js here
+          NEXT_TELEMETRY_DISABLED: 1
+
+      # 6. Rebuild better-sqlite3 for Electron, then package + upload to GitHub Releases
+      - name: Build & Publish Electron app
+        run: npm run release-electron
+        env:
+          # electron-builder reads this to authenticate with GitHub API
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          CSC_SKIP_SIGNING: true
+          NEXT_TELEMETRY_DISABLED: 1

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { Manrope, Sora } from "next/font/google";
 import AppNavbar from "@/components/Navbar";
+import UpdateBanner from "@/components/UpdateBanner";
 import Providers from "./providers";
 import "./globals.css";
+
 
 const headingFont = Sora({
     subsets: ["latin"],
@@ -27,6 +29,7 @@ export default function RootLayout({
     return (
         <html lang="en">
             <body className={`${headingFont.variable} ${bodyFont.variable}`}>
+                <UpdateBanner />
                 <Providers>
                     <div className="dashboard-shell">
                         <div className="flex min-h-screen w-full flex-col gap-4 px-3 py-3 sm:px-4 lg:flex-row lg:gap-6 lg:px-6 lg:py-6">

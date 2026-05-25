@@ -2,6 +2,9 @@ const fs = require('fs-extra');
 const path = require('path');
 const { execSync } = require('child_process');
 
+// Pass --publish to upload to GitHub Releases (used by `npm run release-electron`)
+const shouldPublish = process.argv.includes('--publish');
+
 async function findStandaloneBetterSqliteDirs(rootDir) {
   const matches = [];
 
@@ -149,12 +152,19 @@ async function build() {
 
     console.log("Building Electron app...");
     // Build for Windows, skipping code signing to avoid certain permission issues
-    execSync("npx electron-builder --win", { 
+    // Use '--publish always' when invoked via `npm run release-electron` to upload to GitHub Releases
+    const publishFlag = shouldPublish ? '--publish always' : '--publish never';
+    execSync(`npx electron-builder --win ${publishFlag}`, { 
       stdio: 'inherit',
       env: { ...process.env, CSC_SKIP_SIGNING: 'true' }
     });
     
-    console.log("Done! You can find the .exe in the 'dist-electron' folder.");
+    if (shouldPublish) {
+      console.log("Done! Installer uploaded to GitHub Releases.");
+    } else {
+      console.log("Done! You can find the .exe in the 'dist-electron' folder.");
+      console.log("Tip: run `npm run release-electron` to build AND publish to GitHub Releases.");
+    }
   } finally {
     if (electronRebuildCompleted) {
       rebuildBetterSqlite3ForHostNode(projectRoot);

@@ -1,6 +1,7 @@
 {
   "name": "radhika",
   "version": "0.1.0",
+  "description": "Radhika Inventory Management",
   "main": "electron-main.js",
   "private": true,
   "scripts": {
@@ -10,11 +11,13 @@
     "start": "next start",
     "electron-dev": "concurrently \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
     "build-electron": "node scripts/build-electron.js",
+    "release-electron": "node scripts/build-electron.js --publish",
     "lint": "eslint"
   },
   "dependencies": {
     "@heroui/react": "^2.8.7",
     "better-sqlite3": "^12.8.0",
+    "electron-updater": "^6.8.3",
     "framer-motion": "^12.28.1",
     "imagekit": "^6.0.0",
     "imagekitio-react": "^4.3.0",
@@ -23,7 +26,8 @@
     "next": "16.1.4",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "react-toastify": "^11.0.5"
+    "react-toastify": "^11.0.5",
+    "electron-updater": "^6.6.2"
   },
   "devDependencies": {
     "@electron/rebuild": "^4.0.3",
@@ -58,6 +62,12 @@
     ],
     "win": {
       "target": "nsis"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "YOUR_GITHUB_USERNAME",
+      "repo": "YOUR_GITHUB_REPO_NAME",
+      "private": false
     },
     "asarUnpack": [
       "**/node_modules/better-sqlite3/**/*",

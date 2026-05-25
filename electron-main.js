@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog } = require("electron");
 const path = require("path");
 const { fork } = require("child_process");
 const net = require("net");
@@ -8,6 +8,91 @@ const isDev = !app.isPackaged;
 
 let mainWindow;
 let nextProcess;
+
+// ─── Auto-Updater ────────────────────────────────────────────────────────────
+// Only initialise the updater in production. In dev mode there is no packaged
+// app to update, and electron-updater will just print warnings.
+let autoUpdater;
+if (!isDev) {
+  autoUpdater = require("electron-updater").autoUpdater;
+
+  // Log updater activity to the same log file used by the rest of the app
+  // (configured after userDataPath is set up below)
+}
+
+function setupAutoUpdater(logPath, errorLogPath) {
+  if (!autoUpdater) return;
+
+  // Feed the updater our existing log helpers
+  autoUpdater.logger = {
+    info: (msg) => appendToLog(logPath, `[updater] ${msg}`),
+    warn: (msg) => appendToLog(logPath, `[updater WARN] ${msg}`),
+    error: (msg) => appendToLog(errorLogPath, `[updater ERROR] ${msg}`),
+    debug: () => {},
+  };
+
+  // Don't auto-install on quit – let the user decide
+  autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.autoDownload = true; // download silently, then ask user
+
+  autoUpdater.on("checking-for-update", () => {
+    appendToLog(logPath, "Checking for update...");
+  });
+
+  autoUpdater.on("update-available", (info) => {
+    appendToLog(logPath, `Update available: v${info.version}`);
+    // Optionally tell the renderer so it can show a subtle banner
+    if (mainWindow) {
+      mainWindow.webContents.send("update-available", info.version);
+    }
+  });
+
+  autoUpdater.on("update-not-available", () => {
+    appendToLog(logPath, "App is up-to-date.");
+  });
+
+  autoUpdater.on("download-progress", (progress) => {
+    const pct = Math.round(progress.percent);
+    appendToLog(logPath, `Downloading update... ${pct}%`);
+    if (mainWindow) {
+      mainWindow.webContents.send("update-download-progress", pct);
+    }
+  });
+
+  autoUpdater.on("update-downloaded", (info) => {
+    appendToLog(logPath, `Update downloaded: v${info.version}. Prompting user.`);
+    if (mainWindow) {
+      mainWindow.webContents.send("update-downloaded", info.version);
+    }
+
+    // Show a native dialog asking the user to restart
+    dialog
+      .showMessageBox(mainWindow, {
+        type: "info",
+        title: "Update Ready",
+        message: `Version ${info.version} has been downloaded.`,
+        detail: "Restart the app now to apply the update.",
+        buttons: ["Restart Now", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+      })
+      .then(({ response }) => {
+        if (response === 0) {
+          autoUpdater.quitAndInstall(false, true);
+        }
+      });
+  });
+
+  autoUpdater.on("error", (err) => {
+    appendToLog(
+      errorLogPath,
+      `Auto-updater error: ${err ? err.message : "unknown"}`
+    );
+    // Never crash the app because of an update failure
+  });
+}
+
+// ─── Existing helpers ─────────────────────────────────────────────────────────
 
 function getProductionStandaloneDir() {
   const candidates = [
@@ -136,7 +221,7 @@ function loadEnv(envPath) {
     const content = fs.readFileSync(envPath, 'utf8');
     const env = {};
     content.split('\n').forEach(line => {
-      const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
+      const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?(\s*)$/);
       if (match) {
         let value = match[2] || '';
         if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
@@ -275,7 +360,38 @@ async function createWindow() {
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
+
+  // ── Start update check after window is ready ──────────────────────────────
+  if (!isDev) {
+    setupAutoUpdater(backendLogPath, backendErrorLogPath);
+    // Delay the first check by 5 seconds so the app fully loads first
+    setTimeout(() => {
+      appendToLog(backendLogPath, "Triggering update check...");
+      autoUpdater.checkForUpdatesAndNotify().catch((err) => {
+        appendToLog(backendErrorLogPath, `checkForUpdatesAndNotify failed: ${err.message}`);
+      });
+    }, 5000);
+  }
 }
+
+// ─── IPC: renderer-triggered manual update check ──────────────────────────
+ipcMain.handle("check-for-update", async () => {
+  if (!autoUpdater) return { available: false, reason: "dev-mode" };
+  try {
+    const result = await autoUpdater.checkForUpdates();
+    return { available: !!result };
+  } catch (err) {
+    return { available: false, error: err.message };
+  }
+});
+
+ipcMain.handle("install-update", () => {
+  if (autoUpdater) {
+    autoUpdater.quitAndInstall(false, true);
+  }
+});
+
+// ─── App lifecycle ────────────────────────────────────────────────────────────
 
 app.on("ready", createWindow);
 

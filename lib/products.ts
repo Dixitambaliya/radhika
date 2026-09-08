@@ -34,6 +34,7 @@ import {
   buildShowIndexesForColumnSql,
   buildShowUniqueIndexesForColumnSql,
 } from "@/db/schema/products";
+import { ensureAdminsTableExist } from "@/db/queries/admins";
 import { db } from "@/lib/db";
 import { OUT_OF_STOCK_QUANTITY_THRESHOLD } from "@/lib/stock-status";
 
@@ -493,6 +494,7 @@ export async function ensureProductSchema(): Promise<void> {
         await connection.query(buildProductsSql(PRODUCTS_TABLE));
         await connection.query(buildProductImagesSql(PRODUCT_IMAGES_TABLE, PRODUCTS_TABLE));
         await connection.query(buildActivityLogsSql(ACTIVITY_LOGS_TABLE, PRODUCTS_TABLE));
+        await ensureAdminsTableExist();
 
         const modelIdExists = await hasColumn(connection, PRODUCTS_TABLE, "model_id");
         if (!modelIdExists) {

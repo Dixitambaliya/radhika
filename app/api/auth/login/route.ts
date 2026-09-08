@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   getAuthTokenTtlSeconds,
-  getConfiguredAdminCredentials,
+  isAuthConfigured,
   isValidLogin,
   issueAuthToken,
 } from "@/lib/auth";
@@ -19,8 +19,8 @@ function sanitizeInput(value: unknown): string {
 
 export async function POST(request: Request) {
   try {
-    const configured = getConfiguredAdminCredentials();
-    if (!configured.ok) {
+    const configured = await isAuthConfigured();
+    if (!configured) {
       return NextResponse.json(
         { error: "Authentication is not configured." },
         { status: 500 },
@@ -39,7 +39,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid username or password." }, { status: 400 });
     }
 
-    if (!isValidLogin(username, password)) {
+    const valid = await isValidLogin(username, password);
+    if (!valid) {
       return NextResponse.json({ error: "Invalid username or password." }, { status: 401 });
     }
 

@@ -38,12 +38,22 @@ Modern full-stack stock management app with Next.js, MySQL, ImageKit, and HeroUI
 
 ## Environment
 
+Create a `.env.local` file in the project root (see [`.env.example`](file:///C:/p1/radhika/.env.example)):
+
 ```env
+# Authentication (Required)
+JWT_SECRET=your_jwt_secret_here
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=admin123
+
+# Database (Optional - falls back to local SQLite radhika.db if DB_HOST is omitted)
 DB_HOST=localhost
 DB_USER=root
 DB_PASSWORD=
 DB_NAME=radhika
+# DB_PATH=./radhika.db
 
+# ImageKit (Required for product image uploads)
 IMAGEKIT_PUBLIC_KEY=...
 IMAGEKIT_PRIVATE_KEY=...
 IMAGEKIT_URL_ENDPOINT=...

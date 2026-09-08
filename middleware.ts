@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { getBearerTokenFromAuthorizationHeader, verifyAuthToken } from "@/lib/auth";
+import { getBearerTokenFromAuthorizationHeader, verifyAuthToken } from "@/lib/jwt";
 
 const PUBLIC_API_PATHS = new Set<string>(["/api/auth/login"]);
 
